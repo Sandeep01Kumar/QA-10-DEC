@@ -26,6 +26,28 @@ constraints (recorded as C-001, FROZEN, LOOPBACK, NO-CONFIG, and
 ADR-001..ADR-005 in [`blitzy/documentation/Technical Specifications.md:§2.4.1, §5.3.6`](blitzy/documentation/Technical%20Specifications.md))
 are rescinded for the new scope.
 
+> **Note on section citations.** The section markers cited in this
+> document (`§6.4`, `§2.4.1`, `§5.3.6`) are **notional citations** to a
+> logical tech-spec hierarchy and follow the same notional-citation
+> convention used inside the historical
+> [`blitzy/documentation/Technical Specifications.md`](blitzy/documentation/Technical%20Specifications.md)
+> itself (which uses citations such as `[tech-spec:§3.1.1]` and
+> `[tech-spec:§1.3.2]`). The physical heading structure of that document
+> uses an alternative AAP-style layout (`# 0. Agent Action Plan` with
+> `## 0.1` through `## 0.9` subsections), so a literal text search for
+> the notional section markers will not return matches against the file
+> body. The referenced content lives inline within the `0.x` AAP
+> sections — specifically `## 0.1 Intent Clarification` (the
+> zero-dependency / frozen / loopback / NO-CONFIG posture), `## 0.5 File
+> Transformation Mapping` and `## 0.6 Scope Boundaries` (the
+> constraint-to-deliverable mapping that records the operational ADRs),
+> and `## 0.8 Rules and Special Instructions` (the rule-set that codifies
+> the security-architecture-Not-Applicable posture). The historical
+> document is preserved unchanged as a record of that prior posture in
+> compliance with the **R-PRESERVE-HISTORY** rule; the notional citations
+> above are retained verbatim to satisfy the literal mandate of the
+> Agent Action Plan that authored this work order.
+
 The prior technical specification is **preserved unchanged as a historical
 record** of the previous architectural posture. Where this document and
 the prior tech specification conflict, this document is authoritative for
@@ -557,4 +579,8 @@ observability stack) rather than resolved within this codebase.
   historical record. The constraint declarations at §2.4.1 and
   §5.3.6 and the "Not Applicable" security-architecture declaration
   at §6.4 are **superseded** for this work order by the current
-  document.
+  document. The cited section markers are notional citations
+  consistent with that document's own internal notional-citation
+  convention — see the disclaimer in Section 1 "Supersession Notice"
+  above for the mapping to the document's physical `0.x` AAP
+  sections.
