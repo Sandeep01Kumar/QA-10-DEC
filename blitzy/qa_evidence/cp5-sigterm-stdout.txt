@@ -1,3 +1,0 @@
-HTTP listening on http://127.0.0.1:3000/
-[server] Received SIGTERM, closing listeners...
-[server] All listeners closed. Exiting.

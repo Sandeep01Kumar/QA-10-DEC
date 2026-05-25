@@ -28,8 +28,14 @@
  *     (validates the `express-validator` happy path).
  *   - POST /echo with empty body → 400 + JSON {errors: [...]}
  *     (validates the `notEmpty()` chain in echoValidator).
+ *   - POST /echo with EXACTLY 256-character message → 200 + JSON
+ *     {echoed: <256-char message>} (validates the positive boundary
+ *     of the `isLength({ max: 256 })` chain — the exact-max value is
+ *     accepted, NOT rejected, because `max: 256` is INCLUSIVE).
  *   - POST /echo with oversized message (257 chars) → 400 + JSON
- *     {errors: [...]} (validates the `isLength({ max: 256 })` chain).
+ *     {errors: [...]} (validates the negative boundary of the
+ *     `isLength({ max: 256 })` chain — one char past the maximum
+ *     is rejected).
  *   - GET /nonexistent → 404 + JSON {error: 'Not Found'} (validates
  *     the notFoundHandler in src/app.js).
  *
@@ -472,15 +478,107 @@ test('POST /echo with empty body returns 400 and errors array', async (t) => {
 });
 
 // =============================================================================
-// Test 4: POST /echo with an OVERSIZED message (257 chars) returns 400.
+// Test 4: POST /echo with EXACTLY 256-character message returns 200.
+// =============================================================================
+// Verifies the POSITIVE BOUNDARY of the `.isLength({ max: 256 })`
+// constraint in src/middleware/validation.js L99-108. express-validator's
+// `isLength({ max: N })` treats the maximum as INCLUSIVE — a string of
+// length N PASSES and a string of length N + 1 FAILS. This test exercises
+// the exact-max case (length 256) and locks in that the boundary value
+// itself is accepted, NOT rejected.
+//
+// Pairing rationale (per checkpoint quality checklist boundary-test
+// coverage requirement):
+//   - Test 4 (this test):  256 chars → 200 (positive boundary, ACCEPTED).
+//   - Test 5 (next test):  257 chars → 400 (negative boundary, REJECTED).
+//
+// Both boundary tests together prove the constraint's full edge behavior:
+// the test pair fails if the limit is ever changed (e.g., to 255 or 257)
+// or if the inclusivity semantics ever change.
+//
+// `'a'.repeat(256)` produces a 256-byte ASCII string (the character 'a'
+// is one byte in UTF-8). The serialized JSON body is
+// `{"message":"<256 a's>"}` which totals about 271 bytes (12 bytes of
+// JSON envelope + 256 bytes of payload + the surrounding quotes/colon)
+// — well under the BODY_LIMIT (10kb default), so the body parser does
+// NOT reject the request with a 413 Payload Too Large. The request
+// reaches the validator chain, where each constraint is checked:
+//
+//   - `.isString()`               → passes ('a'.repeat(256) IS a string).
+//   - `.trim()`                   → no-op (no leading/trailing whitespace).
+//   - `.notEmpty()`               → passes (length 256 > 0).
+//   - `.isLength({ max: 256 })`   → passes (length 256 ≤ 256, INCLUSIVE).
+//
+// The route handler in src/routes/index.js L191-193 then responds:
+//
+//   res.status(200).json({ echoed: req.body.message });
+//
+// The expected response body is `{"echoed":"<256 a's>"}`. The
+// `deepStrictEqual` assertion locks in BOTH the response shape AND the
+// exact echoed value — proving the boundary value passes through the
+// entire pipeline unchanged.
+//
+// Assertions:
+//   - status === 200 (NOT 400 — this is the POSITIVE boundary).
+//   - parsed body deeply equals `{ echoed: 'a'.repeat(256) }`.
+test('POST /echo with EXACTLY 256-character message returns 200', async (t) => {
+  const app = createApp(config);
+  const server = await new Promise((resolve) => {
+    const s = http.createServer(app).listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  // 256-character payload — the EXACT maximum allowed. 'a'.repeat(256)
+  // is preferred over a hand-typed 256-char literal because (1) it
+  // cannot be miscounted, (2) it is immediately obvious to a future
+  // reader what the test exercises (boundary, exact max), and (3) it
+  // pairs visually with the 257-char test below where the only
+  // difference is the count.
+  const boundaryMessage = 'a'.repeat(256);
+  const body = JSON.stringify({ message: boundaryMessage });
+  const res = await request(
+    server,
+    {
+      method: 'POST',
+      path: '/echo',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+      },
+    },
+    body
+  );
+
+  // Happy-path status code — the validator chain accepted the 256-char
+  // value because `isLength({ max: 256 })` treats the boundary as
+  // INCLUSIVE. Any regression that changed the chain to `max: 255`
+  // (or that switched to an exclusive comparison) would fail this
+  // assertion.
+  assert.strictEqual(res.statusCode, 200);
+
+  // Parse the response body and verify exact shape AND content.
+  // deepStrictEqual confirms (1) the response is JSON, (2) the parsed
+  // object has exactly one key `echoed`, and (3) the echoed value
+  // equals the 256-char input verbatim. This is the strictest test of
+  // the positive boundary: any byte loss, truncation, or sanitization
+  // (e.g., `.trim()` accidentally stripping interior characters) would
+  // produce a value of length less than 256 and the assertion would
+  // fail.
+  const parsed = parseJsonBody(res.body);
+  assert.deepStrictEqual(parsed, { echoed: boundaryMessage });
+});
+
+// =============================================================================
+// Test 5: POST /echo with an OVERSIZED message (257 chars) returns 400.
 // =============================================================================
 // Verifies the `.isLength({ max: 256 })` constraint at the BOUNDARY
 // just past the maximum allowed length. The chain in
 // src/middleware/validation.js L99-108 caps `message` at 256
 // characters; a 257-character string is the minimum violation that
 // proves the cap is enforced (a 256-character string would PASS the
-// constraint and a 1000-character string would also fail but provides
-// no extra information about the boundary).
+// constraint — verified by Test 4 above — and a 1000-character string
+// would also fail but provides no extra information about the
+// boundary).
 //
 // 'a'.repeat(257) produces a 257-byte ASCII string (the character 'a'
 // is one byte in UTF-8), so the request body — `{"message":"<257 a's>"}` —
@@ -550,7 +648,7 @@ test('POST /echo with oversized message returns 400 and errors array', async (t)
 });
 
 // =============================================================================
-// Test 5: GET /nonexistent returns 404 + JSON { error: 'Not Found' }.
+// Test 6: GET /nonexistent returns 404 + JSON { error: 'Not Found' }.
 // =============================================================================
 // Verifies the AAP §0.3.8 contract: "404 handler: a final non-error
 // middleware after the routes catches unmatched requests and returns

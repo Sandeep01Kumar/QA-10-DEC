@@ -10,8 +10,8 @@
  * the four AAP-mandated quality gates from §0.7.3:
  *
  *   1. Helmet's canonical default security headers are present on
- *      every response (X-Content-Type-Options, X-Frame-Options,
- *      Strict-Transport-Security, Referrer-Policy,
+ *      every response (Content-Security-Policy, X-Content-Type-Options,
+ *      X-Frame-Options, Strict-Transport-Security, Referrer-Policy,
  *      X-DNS-Prefetch-Control, Cross-Origin-Resource-Policy,
  *      Origin-Agent-Cluster, X-Permitted-Cross-Domain-Policies).
  *
@@ -164,6 +164,20 @@ function request(server, options, body) {
 // routes under test". Each assertion targets a specific helmet v8.x
 // default that AAP §0.0.2.2 documents as part of the curated suite:
 //
+//   - Content-Security-Policy: default-src 'self'; ...
+//        AAP R-1 explicitly names CSP as part of the required curated
+//        security-header suite. Helmet v8.x's default CSP policy is
+//        applied as-is (no override in src/middleware/security.js L143);
+//        the canonical default emits `default-src 'self'` along with
+//        a curated set of related directives. CSP is the SINGLE MOST
+//        IMPACTFUL header in the suite: it mitigates a broad class of
+//        XSS and data-injection attacks by constraining where the
+//        browser may load scripts, styles, frames, and other resources.
+//        Asserting CSP presence + the canonical `default-src 'self'`
+//        substring catches the most common regression
+//        — `helmet({ contentSecurityPolicy: false })` — which would
+//        suppress the entire CSP header.
+//
 //   - X-Content-Type-Options: nosniff
 //        Prevents MIME-sniffing-based content-type confusion attacks
 //        (browsers must respect the declared Content-Type).
@@ -239,6 +253,40 @@ test('Helmet sets canonical security headers on GET /', async (t) => {
   // Helmet default headers — each verified with the value that
   // helmet v8.x's default configuration produces (per AAP §0.2.2
   // web search citations).
+
+  // Content-Security-Policy: helmet v8.x default policy starts with
+  // `default-src 'self'` and continues with a curated set of
+  // directives (`base-uri 'self'`, `font-src 'self' https: data:`,
+  // `form-action 'self'`, `frame-ancestors 'self'`, `img-src 'self'
+  // data:`, `object-src 'none'`, `script-src 'self'`,
+  // `script-src-attr 'none'`, `style-src 'self' https: 'unsafe-inline'`,
+  // `upgrade-insecure-requests`). AAP R-1 explicitly names CSP as part
+  // of the required curated security-header suite, so this assertion
+  // is mandatory to catch the most common regression
+  // (`helmet({ contentSecurityPolicy: false })`).
+  //
+  // Two-step verification:
+  //   1. Presence — `assert.ok(res.headers['content-security-policy'])`
+  //      throws if the header is missing (undefined is falsy). The
+  //      explanatory message identifies the AAP requirement that
+  //      mandates the header so future maintainers understand the
+  //      regression severity if this assertion ever fires.
+  //   2. Content — `assert.match(..., /default-src 'self'/)` is
+  //      tolerant of helmet version-to-version evolution of the
+  //      remaining directives (e.g., new directives added, existing
+  //      directives' source lists adjusted). A full-string equality
+  //      check would be brittle; a regex against the canonical
+  //      `default-src 'self'` substring locks in the most security-
+  //      relevant directive without coupling the test to the full
+  //      policy literal.
+  assert.ok(
+    res.headers['content-security-policy'],
+    'Expected Content-Security-Policy header to be present (R-1 mandate)'
+  );
+  assert.match(
+    res.headers['content-security-policy'],
+    /default-src 'self'/
+  );
 
   // X-Content-Type-Options: prevents MIME sniffing. Single canonical value.
   assert.strictEqual(res.headers['x-content-type-options'], 'nosniff');

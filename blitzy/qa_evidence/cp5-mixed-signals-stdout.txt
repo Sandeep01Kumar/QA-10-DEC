@@ -1,5 +1,0 @@
-HTTP listening on http://127.0.0.1:3000/
-[server] Received SIGTERM, closing listeners...
-[server] Received SIGINT during shutdown; ignoring (already draining).
-[server] Received SIGTERM during shutdown; ignoring (already draining).
-[server] All listeners closed. Exiting.
