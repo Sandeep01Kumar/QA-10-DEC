@@ -1,0 +1,4 @@
+HTTP listening on http://127.0.0.1:3000/
+HTTPS listening on https://127.0.0.1:3443/
+[server] Received SIGTERM, closing listeners...
+[server] All listeners closed. Exiting.
