@@ -100,14 +100,25 @@ const rateLimit = require('express-rate-limit');
  * @param {import('express').Application} app    The Express app to mount middleware on.
  * @param {object} config                        The frozen config object from src/config.
  *   Required fields:
- *     - config.cors.origin       (string[])   — CORS allowlist; passed verbatim to cors().
+ *     - config.cors.origin       (string|string[])
+ *                                              — CORS allowlist; passed verbatim to cors().
+ *                                                When the string '*', cors() emits
+ *                                                `Access-Control-Allow-Origin: *` (wildcard).
+ *                                                When a string[], cors() performs exact-match
+ *                                                origin checking against the allowlist.
  *     - config.cors.credentials  (boolean)    — Access-Control-Allow-Credentials posture.
+ *                                                The wildcard ('*') + credentials=true
+ *                                                combination is rejected at config-load time
+ *                                                by src/config/index.js (never reaches here).
  *     - config.bodyLimit         (string)     — Body-parser size limit, e.g. '10kb'.
  *     - config.rateLimit.windowMs (number)    — Rate-limit window in milliseconds.
  *     - config.rateLimit.max     (number)     — Max requests per window per client.
  *   Optional fields:
  *     - config.forceHttps        (boolean)    — When true, install HTTPS redirect middleware.
- *     - config.https.host        (string)     — Target host for the HTTPS redirect.
+ *     - config.https.host        (string)     — Target host for the HTTPS redirect (TRUSTED
+ *                                                — used verbatim in the redirect Location to
+ *                                                prevent CWE-601 open redirect via the
+ *                                                request Host header).
  *     - config.https.port        (number)     — Target port for the HTTPS redirect.
  * @returns {void}
  */
@@ -156,22 +167,44 @@ function applySecurity(app, config) {
   //             config.trustProxy).
   //   - false → plain-HTTP request without trusted forwarded headers.
   //
-  // The host header is parsed defensively because malicious clients may
-  // omit it or supply garbage; falling back to config.https.host (with a
-  // last-resort '127.0.0.1') guarantees a well-formed redirect target.
+  // SECURITY — CWE-601 Open Redirect mitigation (AAP §0.7.1 "no security
+  // vulnerabilities" quality gate):
+  //   The redirect target host and port are derived EXCLUSIVELY from
+  //   trusted server-side configuration (config.https.host /
+  //   config.https.port), NOT from the request's `Host` header. A
+  //   malicious client controls `req.headers.host` and can supply any
+  //   value (e.g., `Host: evil.example:1234`). Reflecting that value
+  //   into the `Location` header of a 301 response would let an attacker
+  //   deliver a link that initially hits this trusted origin yet
+  //   transparently bounces victims to an attacker-controlled host —
+  //   the canonical CWE-601 open-redirect pattern. By pinning the
+  //   redirect target to the configured HTTPS listener address, the
+  //   `Location` header is always anchored to a host the operator
+  //   explicitly authorized via the HTTPS_HOST env var. Only the
+  //   request path (req.originalUrl) — which is internal to the
+  //   application surface and validated by Express's URL parser — is
+  //   propagated through to the redirected URL.
+  //
   // The port segment is omitted when targeting the default HTTPS port
   // (443) to produce a clean canonical URL.
   if (config && config.forceHttps) {
+    // Resolve the trusted redirect target ONCE, outside the request
+    // handler, so the per-request hot path performs no untrusted-input
+    // lookups. The fallback to '127.0.0.1' / 3443 covers a defensive
+    // configuration shape where config.https is missing entirely, but
+    // is not expected in practice because src/config/index.js always
+    // populates these fields with documented defaults.
+    const trustedHost = (config.https && config.https.host) || '127.0.0.1';
+    const trustedPort = (config.https && config.https.port) || 3443;
+    const trustedPortSegment = trustedPort === 443 ? '' : `:${trustedPort}`;
     app.use((req, res, next) => {
       if (req.secure) {
         return next();
       }
-      const host = req.headers.host
-        ? req.headers.host.split(':')[0]
-        : (config.https && config.https.host) || '127.0.0.1';
-      const port = (config.https && config.https.port) || 3443;
-      const portSegment = port === 443 ? '' : `:${port}`;
-      return res.redirect(301, `https://${host}${portSegment}${req.originalUrl}`);
+      return res.redirect(
+        301,
+        `https://${trustedHost}${trustedPortSegment}${req.originalUrl}`
+      );
     });
   }
 
@@ -187,12 +220,25 @@ function applySecurity(app, config) {
   //      Access-Control-Allow-Headers / Access-Control-Max-Age headers.
   //
   // Configuration:
-  //   - origin:         taken from config.cors.origin, which is an ARRAY of
-  //                     trimmed, non-empty strings parsed from CORS_ORIGINS
-  //                     in src/config/index.js. The cors library accepts
-  //                     string|array|function|RegExp for this field;
-  //                     passing an array is the most flexible and avoids
-  //                     custom origin-matcher logic here.
+  //   - origin:         taken from config.cors.origin, produced by
+  //                     parseCorsOrigins() in src/config/index.js. It is
+  //                     EITHER:
+  //                       • the literal string '*' (when CORS_ORIGINS=*),
+  //                         which makes cors() emit
+  //                         `Access-Control-Allow-Origin: *` (the wildcard
+  //                         sentinel — accepts ANY browser origin), OR
+  //                       • a non-empty string[] of explicit origins,
+  //                         which makes cors() perform exact-match origin
+  //                         checking (origins NOT in the list receive NO
+  //                         Access-Control-Allow-Origin header).
+  //                     The cors library accepts string|array|function|
+  //                     RegExp here; using string-or-string[] exclusively
+  //                     covers the two intentional postures (wildcard /
+  //                     exact allowlist) exposed via the CORS_ORIGINS env
+  //                     var. The dangerous '*' + credentials=true
+  //                     combination is rejected at config-load time by
+  //                     src/config/index.js (see the structural-validation
+  //                     block in that file), so it never reaches here.
   //   - methods:        explicit allowlist mirroring the HTTP verbs this
   //                     app supports. The cors library would default to
   //                     'GET,HEAD,PUT,PATCH,POST,DELETE' if omitted, but
@@ -208,11 +254,11 @@ function applySecurity(app, config) {
   //                     Without this, browsers expose only the CORS-
   //                     safelisted response headers and the rate-limit
   //                     headers would be invisible to client code.
-  //   - credentials:    taken from config.cors.credentials. When true, the
-  //                     cors library will reject the literal '*' wildcard
-  //                     origin per the CORS specification; operators are
-  //                     expected to configure a specific allowlist in that
-  //                     case (the AAP recommends against '*' + credentials).
+  //   - credentials:    taken from config.cors.credentials. The '*' +
+  //                     credentials=true combination is forbidden by the
+  //                     CORS specification and rejected at config-load
+  //                     time in src/config/index.js, so any value reaching
+  //                     this middleware is internally consistent.
   //   - maxAge: 600     — caches preflight responses for 10 minutes,
   //                     reducing the per-request preflight overhead for
   //                     latency-sensitive applications.

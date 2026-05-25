@@ -178,25 +178,70 @@ modification.
 
 | `cors` option | Source | Notes |
 |---------------|--------|-------|
-| `origin` | `CORS_ORIGINS` env var (comma-separated allowlist; default `http://localhost:3000`) | Each entry is trimmed at parse time. The literal `*` is accepted but is not recommended in production. |
-| `methods` | Explicit allowlist `GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS` | Restricts which HTTP methods are permitted cross-origin. |
-| `allowedHeaders` | Explicit allowlist `Content-Type,Authorization,X-Requested-With` | Restricts which request headers a cross-origin client may send. |
+| `origin` | `CORS_ORIGINS` env var (comma-separated allowlist; default `http://localhost:3000`) | Each entry is trimmed at parse time. Supports two modes — an explicit exact-match allowlist (recommended) and the literal `*` wildcard (development / public read-only APIs). See §5.1 for the full contract. |
+| `methods` | Explicit allowlist `GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS` | Restricts which HTTP methods are permitted cross-origin. |
+| `allowedHeaders` | Explicit allowlist `Content-Type,Authorization,Accept,Origin,X-Requested-With` | Restricts which request headers a cross-origin client may send. |
 | `exposedHeaders` | `RateLimit-Limit,RateLimit-Remaining,RateLimit-Reset` | Allows cross-origin JavaScript to read the rate-limit headers via `fetch` responses. |
-| `credentials` | `CORS_CREDENTIALS` env var (default `false`) | When `true`, sets `Access-Control-Allow-Credentials: true` on responses, permitting cookies and HTTP auth on cross-origin requests. |
-| `maxAge` | `600` seconds (recommended) | Preflight cache duration; reduces the number of preflight `OPTIONS` round-trips browsers make. |
+| `credentials` | `CORS_CREDENTIALS` env var (default `false`) | When `true`, sets `Access-Control-Allow-Credentials: true` on responses, permitting cookies and HTTP auth on cross-origin requests. Incompatible with the `*` wildcard origin — see §5.2. |
+| `maxAge` | `600` seconds | Preflight cache duration; reduces the number of preflight `OPTIONS` round-trips browsers make. |
 
 Preflight (`OPTIONS`) requests are handled automatically by the `cors`
 middleware and short-circuit before reaching body parsing or
 rate-limiting.
 
-### 5.1 Production CORS Guidance
+### 5.1 `CORS_ORIGINS` Parsing Contract
 
-- **Never combine `CORS_ORIGINS=*` with `CORS_CREDENTIALS=true`.** The
-  `cors` library will reject this combination because the CORS
-  specification forbids credentialed requests against a wildcard origin.
-- **Prefer the most restrictive allowlist that satisfies the
-  integration's needs.** Enumerate exact production origins rather than
-  using broad patterns.
+The `CORS_ORIGINS` env var is parsed by
+[`parseCorsOrigins()`](src/config/index.js) into one of two distinct
+runtime postures. The posture determines exactly which value is handed
+to the `cors` middleware and therefore how cross-origin requests are
+treated by the browser:
+
+| Mode | Trigger | Value passed to `cors().origin` | Browser-observable effect |
+|------|---------|---------------------------------|--------------------------|
+| **Explicit allowlist** (recommended) | Any value other than the single literal `*` (e.g., `https://app.example.com`; `https://a.com,https://b.com`) | A trimmed, non-empty `string[]` of explicit origins | The browser receives `Access-Control-Allow-Origin: <request-origin>` ONLY when the request's `Origin` header is an exact match for one of the listed entries. Non-matching origins receive no `Access-Control-Allow-Origin` header and are blocked. |
+| **Wildcard** | The single literal `*` (no other origins on the same line) | The string `'*'` (NOT the array `['*']`) | The browser receives `Access-Control-Allow-Origin: *` for every request, regardless of the request's `Origin`. |
+
+The distinction between the string `'*'` and the array `['*']` matters:
+the `cors` library treats only the string `'*'` as the wildcard sentinel.
+The single-element array `['*']` is treated as an ordinary exact-match
+allowlist, which means an arbitrary browser origin will fail the
+exact-match check and receive no `Access-Control-Allow-Origin` header.
+For this reason, `parseCorsOrigins()` deliberately collapses the
+`CORS_ORIGINS=*` input to the string `'*'` rather than the array
+`['*']`.
+
+Mixed inputs such as `CORS_ORIGINS=https://a.com,*` are NOT treated as
+wildcard. The `*` entry is left in the resulting array and never matches
+any real `Origin` header, so the effective allowlist becomes just the
+non-wildcard entries. Operators who want wildcard behavior must use the
+single-character form `CORS_ORIGINS=*` on its own.
+
+### 5.2 Wildcard + Credentials Are Rejected at Startup
+
+When `CORS_ORIGINS=*` (wildcard) is combined with `CORS_CREDENTIALS=true`,
+the application throws at config-load time and `server.js` exits with a
+non-zero status. The CORS specification forbids credentialed requests
+against a wildcard origin (the browser refuses to attach cookies and
+Authorization headers when the response carries
+`Access-Control-Allow-Origin: *`), so this combination is unworkable
+even before runtime traffic. The early rejection produces a clearer
+operator error than the alternative — a silently broken cross-origin
+auth flow detected only at request time.
+
+The error message points the operator at the two valid resolutions:
+either set `CORS_CREDENTIALS=false` (wildcard with no credentials) or
+enumerate exact origins (explicit allowlist with credentials).
+
+### 5.3 Production CORS Guidance
+
+- **Prefer an explicit allowlist over the wildcard in production.**
+  Enumerate the exact origins (including scheme and any non-default
+  port) of the legitimate clients that should access this server.
+- **Use the wildcard (`CORS_ORIGINS=*`) only for development or for
+  intentional public read-only APIs.** Even then, set
+  `CORS_CREDENTIALS=false` so no cookies / Authorization headers are
+  exposed to cross-origin readers.
 - **Re-evaluate `allowedHeaders` and `exposedHeaders`** when introducing
   new request or response headers; do not silently expand the allowlists
   for headers no client actually needs.
@@ -383,8 +428,8 @@ schema for convenience.
 | `HTTPS_KEY_PATH` | `./certs/server.key` | TLS private-key path. |
 | `HTTPS_CERT_PATH` | `./certs/server.crt` | TLS certificate path. |
 | `FORCE_HTTPS` | `false` | When `true`, the HTTP listener `301`-redirects to the HTTPS URL. |
-| `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated allowed origins. |
-| `CORS_CREDENTIALS` | `false` | Whether to set `Access-Control-Allow-Credentials: true`. |
+| `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated allowed origins (explicit allowlist), OR the single literal `*` for wildcard mode. Parsing contract is fully documented in §5.1. |
+| `CORS_CREDENTIALS` | `false` | Whether to set `Access-Control-Allow-Credentials: true`. Incompatible with `CORS_ORIGINS=*`; the combination is rejected at startup (see §5.2). |
 | `RATE_LIMIT_WINDOW_MS` | `900000` | Rate-limit window in milliseconds (default 15 minutes). |
 | `RATE_LIMIT_MAX` | `100` | Maximum requests per window per client. |
 | `BODY_LIMIT` | `10kb` | Maximum request body size for the JSON and urlencoded parsers. |
@@ -407,7 +452,7 @@ and (when behind a proxy) `TRUST_PROXY`.
 | **MIME-sniffing attacks** | `X-Content-Type-Options: nosniff` (via helmet). |
 | **Protocol downgrade / SSL stripping (MITM)** | `Strict-Transport-Security` (HSTS) header instructs compliant browsers to refuse non-HTTPS connections (via helmet). |
 | **XSS via reflected content** | `Content-Security-Policy` baseline policy restricts script, style, and resource sources (via helmet). |
-| **CORS abuse / unauthorized cross-origin access** | Explicit `origin` allowlist via `CORS_ORIGINS`; explicit `methods` and `allowedHeaders` allowlists (via `cors`). |
+| **CORS abuse / unauthorized cross-origin access** | Explicit `origin` allowlist via `CORS_ORIGINS` (§5.1); explicit `methods` and `allowedHeaders` allowlists (via `cors`); incompatible `CORS_ORIGINS=*` + `CORS_CREDENTIALS=true` combination is rejected at startup (§5.2). |
 | **Brute-force / DoS via request volume** | Rate-limit returning `429 Too Many Requests` after `RATE_LIMIT_MAX` requests per `RATE_LIMIT_WINDOW_MS` window per client (via `express-rate-limit`). |
 | **DoS via oversized request payloads** | `BODY_LIMIT` constraint on both `express.json` and `express.urlencoded` parsers; oversized requests are rejected with HTTP `413 Payload Too Large`. |
 | **Information disclosure via fingerprinting** | `X-Powered-By` header removed (via helmet AND `app.disable('x-powered-by')`); production error responses are sanitized to a generic 5xx payload. |
@@ -483,10 +528,12 @@ recommendation maps to one or more configuration values in
    the behavior of underlying libraries that read `NODE_ENV`.
 
 2. **Use a strong `CORS_ORIGINS` allowlist.** Enumerate exact
-   production origins; never use the literal `*` when
-   `CORS_CREDENTIALS=true` (the `cors` library will reject that
-   combination). Re-evaluate the allowlist whenever the front-end
-   surface changes.
+   production origins (the explicit-allowlist mode documented in §5.1).
+   Avoid the wildcard mode (`CORS_ORIGINS=*`) in production unless the
+   service is an intentionally public read-only API. The application
+   rejects the dangerous `CORS_ORIGINS=*` + `CORS_CREDENTIALS=true`
+   combination at startup with a non-zero exit — see §5.2.
+   Re-evaluate the allowlist whenever the front-end surface changes.
 
 3. **Tune `RATE_LIMIT_WINDOW_MS` and `RATE_LIMIT_MAX`** to your
    traffic profile. Begin with the defaults (`900000` ms / `100`

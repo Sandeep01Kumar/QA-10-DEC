@@ -61,6 +61,56 @@ function deepFreeze(o) {
 }
 
 // =============================================================================
+// Parse the CORS_ORIGINS env var into the value passed to cors().origin.
+// =============================================================================
+// The `cors` middleware accepts string | string[] | RegExp | function for
+// its `origin` option, and treats the literal STRING '*' (not the
+// single-element array ['*']) as the wildcard "allow any origin" sentinel
+// that produces `Access-Control-Allow-Origin: *` on responses. Because of
+// this distinction, this parser branches on the parsed allowlist:
+//
+//   1. If the parsed allowlist contains a single entry equal to '*'
+//      (e.g., `CORS_ORIGINS=*` or `CORS_ORIGINS=  *  `), return the
+//      string '*' — the wildcard sentinel cors() expects.
+//   2. Otherwise, return the cleaned, trimmed, deduplication-friendly
+//      array of explicit origins.
+//
+// SECURITY — Wildcard + credentials rejection (AAP §0.3.8 "the cors library
+// will reject" + the inconsistency captured in CR-CP1):
+//   The CORS specification forbids credentialed requests against a
+//   wildcard origin: a browser refuses to attach cookies / Authorization
+//   headers when the response carries `Access-Control-Allow-Origin: *`.
+//   The `cors` library will surface this at request time, but failing
+//   fast at config-load time produces a clearer operator error and
+//   prevents silently broken cross-origin auth flows from reaching
+//   production. See the structural-validation block below for the
+//   actual throw site.
+//
+// This helper is defined before the `config` object literal so the
+// `cors.origin` field can call it inline with a clean expression.
+//
+// @param {string|undefined} raw - Raw CORS_ORIGINS env value.
+// @returns {string|string[]}    - Either the wildcard sentinel '*' or a
+//                                 trimmed, non-empty origins array.
+function parseCorsOrigins(raw) {
+  const list = (raw || 'http://localhost:3000')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  // Treat a single '*' entry as the wildcard sentinel. We intentionally
+  // do NOT honor '*' when it appears alongside other origins (e.g.,
+  // 'https://a.com,*') because that combination is semantically
+  // incoherent: any non-wildcard origin in the same list would be
+  // shadowed by the wildcard. In that mixed case we keep the explicit
+  // allowlist semantics and drop the wildcard meaning, which is the
+  // safer default.
+  if (list.length === 1 && list[0] === '*') {
+    return '*';
+  }
+  return list;
+}
+
+// =============================================================================
 // Build the configuration object.
 // =============================================================================
 // Each field reads from process.env with a safe default. Conventions:
@@ -77,8 +127,11 @@ function deepFreeze(o) {
 //     strings (or undefined). Only the exact lowercase string 'true' yields
 //     true; '1', 'TRUE', 'yes', 'on', '' all yield false. This is the
 //     canonical dotenv boolean convention.
-//   - CORS_ORIGINS is parsed defensively: split on ',', trim each part,
-//     drop empty entries. Handles "a.com, ,b.com," cleanly.
+//   - CORS_ORIGINS is parsed via parseCorsOrigins(): split on ',', trim
+//     each part, drop empty entries; if the result is the single entry
+//     '*', return the wildcard sentinel string '*' instead of the array
+//     ['*'] (because the `cors` library handles '*' string and ['*']
+//     array differently — see parseCorsOrigins doc above).
 // =============================================================================
 const config = {
   // Runtime mode. Affects error-handler verbosity in
@@ -119,21 +172,28 @@ const config = {
   // (per AAP §0.3.5).
   forceHttps: process.env.FORCE_HTTPS === 'true',
 
-  // CORS configuration (R-7). The origin allowlist is parsed from a
-  // comma-separated string into a defensively trimmed, non-empty array.
-  // The cors middleware accepts string / string[] / RegExp / function for
-  // `origin`; passing a clean string[] is the safest and most idiomatic.
+  // CORS configuration (R-7). The origin value is one of:
+  //   - the wildcard sentinel string '*' (when CORS_ORIGINS=* is set),
+  //     which causes cors() to emit `Access-Control-Allow-Origin: *`
+  //     for any origin, OR
+  //   - a defensively trimmed, non-empty string[] of explicit origins,
+  //     which causes cors() to perform exact-match origin checking
+  //     (origins NOT in the list receive no Access-Control-Allow-Origin
+  //     header and are blocked by the browser).
+  // The `cors` middleware accepts string | string[] | RegExp | function
+  // for `origin`; we use string-or-string[] exclusively because they
+  // cover the two intentional postures (wildcard / exact allowlist)
+  // exposed via the CORS_ORIGINS env var.
   cors: {
     // Default 'http://localhost:3000' supports a typical local-dev
     // frontend hitting this backend.
-    origin: (process.env.CORS_ORIGINS || 'http://localhost:3000')
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0),
-    // Access-Control-Allow-Credentials posture. When true, the cors
-    // library will reject the literal '*' wildcard origin (per the CORS
-    // specification); operators are expected to configure a specific
-    // allowlist in that case.
+    origin: parseCorsOrigins(process.env.CORS_ORIGINS),
+    // Access-Control-Allow-Credentials posture. When true, the wildcard
+    // origin '*' is rejected at config-load time (see structural
+    // validation below) — the CORS specification forbids credentialed
+    // requests against a wildcard origin, and the cors library would
+    // silently produce a browser-rejected response if we did not catch
+    // this combination here.
     credentials: process.env.CORS_CREDENTIALS === 'true',
   },
 
@@ -166,23 +226,77 @@ const config = {
 };
 
 // =============================================================================
-// Defensive structural validation: when HTTPS is opted-in via
-// HTTPS_ENABLED=true, the key and certificate paths MUST be non-empty
-// strings. The defaults above always populate these paths, so this guards
-// against an operator who explicitly sets HTTPS_KEY_PATH= or
-// HTTPS_CERT_PATH= to the empty string in their .env file.
-//
-// This validation throws synchronously at module-load time. Because
-// server.js does `const config = require('./src/config');` at startup,
-// an invalid configuration aborts the entire process with a non-zero exit
-// code — the desired fail-fast behavior per AAP §0.7.1.
-//
-// Note: this is STRUCTURAL validation only. The actual file-read failure
-// (cert file missing on disk) is detected by server.js when it calls
-// fs.readFileSync(config.https.keyPath) — server.js handles that
-// fail-fast separately.
+// Defensive structural validation.
 // =============================================================================
+//
+// These checks throw synchronously at module-load time. Because
+// server.js does `const config = require('./src/config');` at startup,
+// an invalid configuration aborts the entire process with a non-zero
+// exit code — the desired fail-fast behavior per AAP §0.7.1.
+//
+// (1) HTTPS opt-in path validation.
+//
+//     When HTTPS is opted-in via HTTPS_ENABLED=true, the key and
+//     certificate paths MUST be non-empty strings. The `||` defaults
+//     applied in the config object literal above mean that an operator
+//     who sets HTTPS_KEY_PATH= or HTTPS_CERT_PATH= to the empty string
+//     in their .env file silently falls back to the dev defaults
+//     ('./certs/server.key', './certs/server.crt') — which is desirable
+//     behavior for accidental misconfigurations (an empty value is
+//     effectively "use the default") but can mask intent in cases where
+//     an operator expected an explicit value to be honored.
+//
+//     To make the behavior explicit and auditable, this validation:
+//       - First inspects the RAW process.env values for HTTPS_KEY_PATH
+//         and HTTPS_CERT_PATH. If either is the literal empty string
+//         (`HTTPS_KEY_PATH=` in .env with no value), we throw with a
+//         specific error message so the operator is not confused by
+//         silent default-fallback.
+//       - Then inspects the resolved config.https.keyPath /
+//         config.https.certPath fields as a STRUCTURAL belt-and-suspenders
+//         check (catches a theoretical future regression where the
+//         default expression is accidentally removed).
+//
+//     This is STRUCTURAL validation only. The actual file-read failure
+//     (cert file missing on disk) is detected by server.js when it calls
+//     fs.readFileSync(config.https.keyPath) — server.js handles that
+//     fail-fast separately.
+//
+// (2) CORS wildcard + credentials combination rejection.
+//
+//     The CORS specification forbids credentialed requests against a
+//     wildcard origin: browsers refuse to attach cookies / Authorization
+//     headers when the response carries `Access-Control-Allow-Origin: *`.
+//     The `cors` library will surface this at request time, but failing
+//     fast at config-load time produces a clearer operator error and
+//     prevents silently broken cross-origin auth flows from reaching
+//     production.
+// =============================================================================
+
+// (1) HTTPS path validation.
 if (config.https.enabled) {
+  // Raw-value check first — catches `HTTPS_KEY_PATH=` (explicit empty
+  // string) and `HTTPS_CERT_PATH=` (explicit empty string) in the
+  // operator's .env file. These would otherwise silently fall through
+  // to the './certs/server.*' defaults applied by the `||` expressions
+  // above, contradicting the operator's apparent intent.
+  if (
+    process.env.HTTPS_KEY_PATH !== undefined &&
+    process.env.HTTPS_KEY_PATH.length === 0
+  ) {
+    throw new Error(
+      'Invalid configuration: HTTPS_ENABLED=true but HTTPS_KEY_PATH is set to an empty string'
+    );
+  }
+  if (
+    process.env.HTTPS_CERT_PATH !== undefined &&
+    process.env.HTTPS_CERT_PATH.length === 0
+  ) {
+    throw new Error(
+      'Invalid configuration: HTTPS_ENABLED=true but HTTPS_CERT_PATH is set to an empty string'
+    );
+  }
+  // Resolved-value belt-and-suspenders structural check.
   if (!config.https.keyPath || typeof config.https.keyPath !== 'string') {
     throw new Error(
       'Invalid configuration: HTTPS_ENABLED=true but HTTPS_KEY_PATH is empty or invalid'
@@ -193,6 +307,22 @@ if (config.https.enabled) {
       'Invalid configuration: HTTPS_ENABLED=true but HTTPS_CERT_PATH is empty or invalid'
     );
   }
+}
+
+// (2) CORS wildcard + credentials rejection.
+//     config.cors.origin is either the string '*' (wildcard) or a
+//     string[] of explicit origins (per parseCorsOrigins above).
+//     credentials=true alongside the wildcard '*' is a misconfiguration
+//     because the CORS specification disallows the combination at the
+//     browser level — there is no scenario where this configuration
+//     produces working credentialed cross-origin requests.
+if (config.cors.origin === '*' && config.cors.credentials === true) {
+  throw new Error(
+    'Invalid configuration: CORS_ORIGINS=* (wildcard) cannot be combined with ' +
+      'CORS_CREDENTIALS=true. The CORS specification forbids credentialed ' +
+      'requests against a wildcard origin. Either set CORS_CREDENTIALS=false ' +
+      'or enumerate explicit origins (e.g., CORS_ORIGINS=https://app.example.com).'
+  );
 }
 
 // =============================================================================
