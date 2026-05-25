@@ -28,7 +28,12 @@
  *      HTTPS misconfiguration").
  *   7. Registers SIGTERM and SIGINT handlers that gracefully close all
  *      bound listeners, allowing in-flight requests to drain before the
- *      process exits (AAP §0.3.8 "Graceful shutdown").
+ *      process exits (AAP §0.3.8 "Graceful shutdown"). The shutdown
+ *      sequence is guarded by an `isShuttingDown` module-level flag so
+ *      that rapidly-successive or concurrent SIGTERM/SIGINT signals do
+ *      NOT trigger duplicate close attempts, duplicate safety timers,
+ *      or duplicate process.exit() calls (idempotency guarantee per
+ *      CP2 review).
  *
  * This file deliberately does NOT:
  *   - Hardcode any host/port literal — all binding values come from
@@ -248,16 +253,26 @@ if (config.https.enabled) {
 // Both signals route through the SAME shutdown(signal) function for
 // behavioral consistency. The function:
 //
-//   1. Logs a single readability line identifying the received signal.
-//   2. If no listeners are bound (which can happen only in a
+//   1. Checks the module-level `isShuttingDown` guard. If a previous
+//      signal already initiated shutdown, the function logs that the
+//      additional signal arrived and returns immediately without
+//      performing any close/exit work. This idempotency guard prevents
+//      duplicate listener.close() calls (which Node rejects with
+//      ERR_SERVER_NOT_RUNNING and which would leave the `remaining`
+//      counter stuck), duplicate safety-net timers, and duplicate
+//      process.exit() calls on rapidly-successive SIGTERM/SIGINT pairs.
+//   2. Flips `isShuttingDown` to true so that subsequent signals
+//      short-circuit at step 1.
+//   3. Logs a single readability line identifying the received signal.
+//   4. If no listeners are bound (which can happen only in a
 //      degenerate path where step 6's listen() callback hasn't fired
 //      yet but the signal arrives first), immediately exits with code
 //      0 — there is nothing to drain.
-//   3. Otherwise, iterates the listeners array calling .close() on
+//   5. Otherwise, iterates the listeners array calling .close() on
 //      each. .close()'s callback fires when that listener has drained.
 //      A countdown of `remaining` listeners ensures process.exit(0) is
 //      called exactly once, after the LAST listener drains.
-//   4. Arms a 10-second safety net via setTimeout. If the listeners
+//   6. Arms a 10-second safety net via setTimeout. If the listeners
 //      haven't drained within 10 seconds (e.g., a hung keep-alive
 //      connection that never closes), the safety net forces a
 //      non-zero exit with a clear stderr message. .unref() is called
@@ -268,7 +283,53 @@ if (config.https.enabled) {
 // The safety net's 10-second budget is a conventional choice: long
 // enough to drain typical short HTTP requests, short enough to satisfy
 // most process supervisors' kill-grace windows (k8s defaults to 30s).
+//
+// Idempotency guarantee (CP2 review fix): a module-level boolean guard
+// `isShuttingDown` ensures shutdown(signal) runs AT MOST ONCE for the
+// process lifetime. Without this guard, two concurrent or rapidly-
+// successive termination signals (e.g., a process supervisor delivering
+// SIGTERM immediately followed by SIGINT during a slow graceful drain)
+// could each invoke shutdown(...) independently, producing three
+// observable defects:
+//
+//   1. Duplicate listener.close() calls — Node's net.Server.close()
+//      returns an `ERR_SERVER_NOT_RUNNING` error to its callback on the
+//      second invocation, which then never decrements the `remaining`
+//      counter on that listener, leaving the counter stuck above zero
+//      and preventing the orderly process.exit(0).
+//   2. Duplicate 10-second safety timers — although each timer is
+//      .unref()'d, having two parallel timers introduces a race where
+//      one calls process.exit(1) while the other has already called
+//      process.exit(0); the first to fire wins, possibly with the wrong
+//      exit code.
+//   3. Duplicate "closing listeners" log lines that confuse operators
+//      reviewing post-mortem logs.
+//
+// The guard sits at module scope (immediately above the function) so
+// its lifetime matches the process, and so JavaScript's closure rules
+// give the shutdown() function direct read+write access. A boolean
+// (rather than a Promise or AbortController) is sufficient because the
+// only thing subsequent calls need to do is silently no-op.
+let isShuttingDown = false;
+
 function shutdown(signal) {
+  // Idempotency guard. If a previous SIGTERM/SIGINT already entered
+  // the shutdown sequence, every subsequent signal is logged (so the
+  // operator can see that additional signals arrived) and then
+  // returned without performing any of the close/exit work. This is
+  // the entire purpose of the module-level `isShuttingDown` flag.
+  if (isShuttingDown) {
+    console.log(
+      `[server] Received ${signal} during shutdown; ignoring (already draining).`
+    );
+    return;
+  }
+  // Flip the guard to true BEFORE any other side effect, so that
+  // a signal arriving during the same tick (synchronous re-entry is
+  // not possible for Node signal handlers, but defense-in-depth is
+  // cheap) cannot race past the guard.
+  isShuttingDown = true;
+
   console.log(`[server] Received ${signal}, closing listeners...`);
 
   // Handle the degenerate "no listeners yet" path. This can occur if
@@ -302,6 +363,11 @@ function shutdown(signal) {
   // OUT of that behavior so this timer does NOT prevent process exit
   // on its own — once all listeners drain and process.exit(0) runs in
   // the .close() callback, the unref'd timer is discarded.
+  //
+  // Because the isShuttingDown guard above ensures shutdown(signal)
+  // can execute at most once, this setTimeout is also armed AT MOST
+  // ONCE per process lifetime — no possibility of multiple parallel
+  // safety timers racing to call process.exit().
   setTimeout(() => {
     console.error('[server] Listeners did not close in time; forcing exit.');
     process.exit(1);

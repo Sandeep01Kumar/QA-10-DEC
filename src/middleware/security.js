@@ -239,11 +239,35 @@ function applySecurity(app, config) {
   //                     combination is rejected at config-load time by
   //                     src/config/index.js (see the structural-validation
   //                     block in that file), so it never reaches here.
-  //   - methods:        explicit allowlist mirroring the HTTP verbs this
-  //                     app supports. The cors library would default to
-  //                     'GET,HEAD,PUT,PATCH,POST,DELETE' if omitted, but
-  //                     stating the allowlist explicitly makes the security
-  //                     posture auditable from this file alone.
+  //   - methods:        explicit allowlist restricted to the HTTP verbs
+  //                     this app actually exposes via mounted routes:
+  //                       • GET     — the canonical GET / handler in
+  //                                   src/routes/index.js L135.
+  //                       • HEAD    — Express auto-generates a HEAD
+  //                                   handler for every GET route; the
+  //                                   handler runs the route stack but
+  //                                   suppresses the response body.
+  //                       • POST    — the POST /echo handler in
+  //                                   src/routes/index.js L191.
+  //                       • OPTIONS — required for CORS preflight; the
+  //                                   cors middleware itself answers
+  //                                   preflight requests using exactly
+  //                                   this allowlist.
+  //                     The cors library would default to
+  //                     'GET,HEAD,PUT,PATCH,POST,DELETE' if omitted —
+  //                     which would advertise PUT, PATCH, and DELETE
+  //                     verbs that NO route in this application
+  //                     implements. Restricting the allowlist to the
+  //                     four verbs the app actually serves realizes AAP
+  //                     requirement R-7 ("configure proper CORS
+  //                     policies") and avoids advertising endpoints
+  //                     that do not exist (a CORS-policy posture
+  //                     violation flagged by CP2 review). When new
+  //                     routes are added that introduce additional
+  //                     verbs (e.g., PUT, DELETE), this list MUST be
+  //                     extended in lock-step so that the CORS
+  //                     allowlist continues to mirror the implemented
+  //                     surface — never the other way around.
   //   - allowedHeaders: covers typical safe request headers. Clients that
   //                     need to send unlisted headers (e.g., custom
   //                     `X-API-Key`) must be added here AND coordinated
@@ -264,7 +288,7 @@ function applySecurity(app, config) {
   //                     latency-sensitive applications.
   app.use(cors({
     origin: config.cors.origin,
-    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'HEAD', 'POST', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'Origin', 'X-Requested-With'],
     exposedHeaders: ['RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset'],
     credentials: config.cors.credentials,

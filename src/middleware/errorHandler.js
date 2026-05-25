@@ -6,8 +6,9 @@
  * Registered LAST in the middleware chain (per AAP §0.3.4) so that all
  * errors thrown by preceding middleware, validators, and route handlers
  * are funneled here. Produces consistent JSON error responses with a
- * production gate that suppresses stack traces and internal details
- * from 5xx responses.
+ * production gate that suppresses stack traces from ALL production
+ * responses (4xx and 5xx) and additionally suppresses internal details
+ * (err.message) from production 5xx responses.
  *
  * Realizes AAP §0.3.8 (Critical Implementation Details — Error-handler
  * verbosity) and AAP §0.7.1 ("Do not leak stack traces in production").
@@ -70,10 +71,19 @@
  *     information disclosure via error messages (internal class names,
  *     file paths, library versions, database error details, secret
  *     filenames, etc.) — a well-documented vulnerability class.
- *   - Otherwise (any 4xx error, OR any error in non-production), send a
- *     verbose body containing err.message and err.stack to aid debugging.
- *     4xx errors are CLIENT errors and the message must reach the client
- *     so they can correct their request.
+ *   - In production for 4xx errors, send a body containing err.message
+ *     (so the client can correct their request) but DELIBERATELY OMIT
+ *     err.stack. Stack traces leak internal file paths, function names,
+ *     and library versions even on client-error responses (e.g., 400
+ *     responses produced by malformed JSON body-parser failures), so they
+ *     MUST NOT appear in any production response — 4xx or 5xx. This is a
+ *     hard requirement of AAP §0.7.1 ("Do not leak stack traces in
+ *     production: the error handler MUST suppress err.stack from response
+ *     bodies when NODE_ENV === 'production'").
+ *   - In non-production (development, test, staging, undefined), send a
+ *     verbose body containing both err.message and err.stack to aid
+ *     debugging. Stack traces are an operator/developer aid and are
+ *     acceptable only when NODE_ENV !== 'production'.
  *
  * The response uses res.status(...).json(...), which automatically sets
  * Content-Type: application/json; charset=utf-8 (see AAP §0.4.1).
@@ -119,25 +129,40 @@ function errorHandler(err, req, res, next) {
   // exception to the "no direct process.env access" rule.)
   const isProduction = process.env.NODE_ENV === 'production';
 
-  // Production + 5xx: generic response with no message and no stack. This
-  // prevents information disclosure — error messages can leak internal
-  // class names, file paths, library versions, ORM schema names, database
-  // connection strings, and secret material filenames. (Per AAP §0.7.1
-  // task-specific rule: "Do not leak stack traces in production".)
-  if (isProduction && status >= 500) {
-    return res.status(status).json({ error: 'Internal Server Error' });
+  // Production branch — stack traces are NEVER included in any production
+  // response body (4xx or 5xx). This realizes the AAP §0.7.1 hard rule
+  // "Do not leak stack traces in production: the error handler MUST
+  // suppress err.stack from response bodies when NODE_ENV === 'production'".
+  // Stack traces leak internal file paths, function/module names, and
+  // library versions, and are equally inappropriate on 400 responses
+  // (e.g., a malformed-JSON body-parser failure) as on 500 responses.
+  if (isProduction) {
+    // 5xx in production: generic body with no message at all. The
+    // upstream error may contain internal-only context (ORM error
+    // shapes, secret filenames, internal hostnames) that must not
+    // reach the client. The generic body short-circuits any such leak.
+    if (status >= 500) {
+      return res.status(status).json({ error: 'Internal Server Error' });
+    }
+    // 4xx in production: client-useful err.message is allowed because
+    // it tells the client how to correct their request (e.g.,
+    // "Unexpected token in JSON at position 5", "Validation failed").
+    // The fallback 'Error' covers errors constructed without a message
+    // (e.g., `throw new Error()` with no argument, or non-Error objects
+    // passed to next()). The `stack` field is OMITTED — that is the
+    // entire point of this branch.
+    return res.status(status).json({ error: err.message || 'Error' });
   }
 
-  // Verbose response. Used for:
-  //   - All 4xx errors (in ANY environment), so the client receives the
-  //     validation message they need to correct their request.
-  //   - All errors in non-production, so the operator/developer can debug.
+  // Non-production branch — verbose response including err.stack to aid
+  // operator/developer debugging. This branch is taken when NODE_ENV is
+  // 'development', 'test', 'staging', undefined, or any value other than
+  // the exact lowercase literal 'production'.
   //
   // err.message falls back to 'Error' when the error was constructed
-  // without a message (e.g., `throw new Error()` with no argument, or
-  // non-Error objects passed to next()). err.stack may be undefined for
-  // certain error types; JSON.stringify silently omits undefined fields,
-  // so this is safe.
+  // without a message. err.stack may be undefined for certain error
+  // types; JSON.stringify silently omits undefined fields, so this is
+  // safe.
   return res.status(status).json({
     error: err.message || 'Error',
     stack: err.stack,
