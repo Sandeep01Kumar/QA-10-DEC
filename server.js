@@ -3,6 +3,7 @@ const http = require('http');
 const MIN_PORT = 1024;
 const MAX_PORT = 65535;
 const DEFAULT_PORT = 3000;
+const MAX_SHOWN_PORT_LENGTH = 32;
 const CONTENT_TYPE = 'text/plain';
 
 const ROUTES = {
@@ -23,7 +24,9 @@ function resolvePort(rawValue) {
   const trimmedValue = rawValue.trim();
   const port = Number(trimmedValue);
   if (!/^[0-9]+$/.test(trimmedValue) || !Number.isInteger(port) || port < MIN_PORT || port > MAX_PORT) {
-    throw new Error(`Invalid PORT "${rawValue}": expected an integer between 1024 and 65535. Set PORT to a value in that range, or unset it to use the default port 3000.`);
+    const escapedValue = JSON.stringify(rawValue).slice(1, -1);
+    const shownValue = escapedValue.length > MAX_SHOWN_PORT_LENGTH ? `${escapedValue.slice(0, MAX_SHOWN_PORT_LENGTH)}... (${escapedValue.length} characters)` : escapedValue;
+    throw new Error(`Invalid PORT "${shownValue}": expected an integer between ${MIN_PORT} and ${MAX_PORT}. Set PORT to a value in that range, or unset it to use the default port ${DEFAULT_PORT}.`);
   }
 
   return port;
@@ -73,23 +76,35 @@ function handleRequest(req, res) {
   sendText(res, route.statusCode, route.body);
 }
 
-// Builds the HTTP server and attaches the bind-failure handler before it listens.
+// Builds the HTTP server and attaches the error handler before it listens.
 function createServer(port) {
   const createdServer = http.createServer(handleRequest);
+  let listening = false;
 
-  createdServer.on('error', (error) => handleServerError(error, port));
+  createdServer.on('listening', () => {
+    listening = true;
+  });
+  createdServer.on('error', (error) => handleServerError(error, port, listening));
 
   return createdServer;
 }
 
-// Reports a bind failure on stderr, naming the port that could not be bound.
-function handleServerError(error, port) {
-  if (error.code === 'EADDRINUSE') {
-    console.error(`Cannot start server: port ${port} is already in use. Stop the process using that port, or set PORT to a free port between 1024 and 65535.`);
-  } else if (error.code === 'EACCES') {
-    console.error(`Cannot start server: permission denied binding port ${port}. Ports below 1024 are privileged; set PORT to a value between 1024 and 65535.`);
+// Reports a failed bind on stderr naming the port; a server error after the bind is a runtime error.
+function handleServerError(error, port, isListening) {
+  const code = error && error.code;
+  const description = error && error.message ? error.message : String(error);
+
+  if (isListening) {
+    console.error(`Server error: ${description}`);
+    return;
+  }
+
+  if (code === 'EADDRINUSE') {
+    console.error(`Cannot start server: port ${port} is already in use. Stop the process using that port, or set PORT to a free port between ${MIN_PORT} and ${MAX_PORT}.`);
+  } else if (code === 'EACCES') {
+    console.error(`Cannot start server: permission denied binding port ${port}. Ports below ${MIN_PORT} are privileged; set PORT to a value between ${MIN_PORT} and ${MAX_PORT}.`);
   } else {
-    console.error(`Cannot start server: ${error.message}`);
+    console.error(`Cannot start server: ${description}`);
   }
 
   process.exitCode = 1;
