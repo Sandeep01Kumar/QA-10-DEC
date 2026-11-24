@@ -155,4 +155,4 @@ echo $?
 
 which prints `0`.
 
-If the close is held pending by a connection that is still open, pressing `CTRL+C` again exits the process immediately with status `0` rather than leaving it waiting on that connection.
+If a connection that is still open holds the close pending, pressing `CTRL+C` again forces it: the close never completes, so no `Server closed` line appears, and the process goes from `Received SIGINT, shutting down server` straight to `Forced shutdown, exiting`. When the close had already finished and only the printed output was still being written, the forced line comes last instead, printed after the closed line. Either way the process waits until everything it has printed has been written before it exits, with status `0` — or with the non-zero status an earlier start failure recorded.

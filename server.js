@@ -112,10 +112,17 @@ function handleServerError(error, port, isListening) {
   process.exitCode = 1;
 }
 
-// Closes the server on SIGINT so the port is released and the exit status stays 0; a repeated interrupt exits immediately.
+// Closes the server on SIGINT so the port is released and the exit status stays 0; a repeated interrupt forces the close and exits once the queued output is written.
 function shutdown() {
   if (shuttingDown) {
-    process.exit(0);
+    const exitStatus = process.exitCode === undefined ? 0 : process.exitCode;
+
+    if (typeof server.closeAllConnections === 'function') {
+      server.closeAllConnections();
+    }
+
+    process.nextTick(() => process.stdout.write('Forced shutdown, exiting\n', () => process.exit(exitStatus)));
+    return;
   }
 
   shuttingDown = true;
