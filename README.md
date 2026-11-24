@@ -154,3 +154,5 @@ echo $?
 ```
 
 which prints `0`.
+
+If the close is held pending by a connection that is still open, pressing `CTRL+C` again exits the process immediately with status `0` rather than leaving it waiting on that connection.

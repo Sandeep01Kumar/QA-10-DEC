@@ -4,6 +4,7 @@ const MIN_PORT = 1024;
 const MAX_PORT = 65535;
 const DEFAULT_PORT = 3000;
 const MAX_SHOWN_PORT_LENGTH = 32;
+const MAX_LOGGED_PATH_LENGTH = 2048;
 const CONTENT_TYPE = 'text/plain';
 
 const ROUTES = {
@@ -38,9 +39,11 @@ function formatTimestamp() {
   return new Date().toISOString();
 }
 
-// Writes one request record to stdout.
+// Writes one request record to stdout with the path bounded and control characters escaped.
 function logRequest(method, pathname) {
-  console.log(`${formatTimestamp()} ${method} ${pathname}`);
+  const shownPath = pathname.length > MAX_LOGGED_PATH_LENGTH ? `${pathname.slice(0, MAX_LOGGED_PATH_LENGTH)}... (${pathname.length} characters)` : pathname;
+  const record = `${formatTimestamp()} ${method} ${shownPath}`;
+  console.log(record.replace(/[\u0000-\u001f\u007f]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`));
 }
 
 // Picks the response for a method and pathname, falling back to the catch-all.
@@ -111,10 +114,10 @@ function handleServerError(error, port, isListening) {
   process.exitCode = 1;
 }
 
-// Closes the server on SIGINT so the port is released and the exit status stays 0.
+// Closes the server on SIGINT so the port is released and the exit status stays 0; a repeated interrupt exits immediately.
 function shutdown() {
   if (shuttingDown) {
-    return;
+    process.exit(0);
   }
 
   shuttingDown = true;
