@@ -90,7 +90,7 @@ One line per request, printed to stdout before the response is written:
 2026-11-24T09:15:03.123Z GET /hello
 ```
 
-The line is three fields separated by single spaces: an ISO-8601 UTC timestamp, the HTTP method, then the request pathname. A query string never appears in it, so `/hello?name=ryan` is logged as `/hello`.
+The line is three fields separated by single spaces: an ISO-8601 UTC timestamp, the HTTP method, then the request pathname. A query string is not part of the pathname, so `/hello?name=ryan` is logged as `/hello`. The one exception is a request target the URL parser cannot parse: that request is still answered by the `404` catch-all, and its raw target is logged in place of the pathname, so that one line can carry a query string.
 
 The `200` response, from `curl -i http://localhost:3000/hello`:
 
