@@ -13,6 +13,7 @@ const ROUTES = {
 const DEFAULT_ROUTE = { statusCode: 404, body: 'Not Found' };
 
 let server;
+let shuttingDown = false;
 
 // Turns the raw PORT value into a usable port number, or throws with the message to print.
 function resolvePort(rawValue) {
@@ -112,8 +113,18 @@ function handleServerError(error, port, isListening) {
 
 // Closes the server on SIGINT so the port is released and the exit status stays 0.
 function shutdown() {
+  if (shuttingDown) {
+    return;
+  }
+
+  shuttingDown = true;
   console.log('Received SIGINT, shutting down server');
-  server.close(() => {
+  server.close((error) => {
+    if (error) {
+      console.error(`Cannot close server: ${error.message}`);
+      return;
+    }
+
     console.log('Server closed');
     process.exitCode = 0;
   });
@@ -139,8 +150,8 @@ function start() {
   server.on('listening', () => {
     console.log(`Server listening on port ${port}`);
   });
-  server.listen(port);
   process.on('SIGINT', shutdown);
+  server.listen(port);
 }
 
 start();
