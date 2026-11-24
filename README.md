@@ -60,19 +60,19 @@ The value is validated before any socket is opened. A value that is not a whole 
 
 ## Testing
 
-With the server running on the default port, request the one defined route:
+With the server running on the default port, open a second terminal window — the first one stays held by the server — and request the one defined route:
 
 ```bash
 curl http://localhost:3000/hello
 ```
 
-This prints `Hello world` and proves that `GET /hello` answers with status `200` and `Content-Type: text/plain`. Then request a path the server does not serve:
+This prints `Hello world`, the body only the `200` route returns; add `-i` (see Expected output) to see the status line and the `Content-Type: text/plain` header. Then request a path the server does not serve:
 
 ```bash
 curl http://localhost:3000/invalid
 ```
 
-This prints `Not Found` and proves that every other request falls through to the `404` catch-all.
+This prints `Not Found` and proves that every other request Node's HTTP parser delivers to the handler falls through to the `404` catch-all.
 
 The route is keyed on the method and the exact pathname, so a query string does not affect the match — `curl 'http://localhost:3000/hello?name=ryan'` still prints `Hello world` — while `POST /hello`, `GET /hello/` and every other path print `Not Found`. Add `-i` to either command to see the status line and headers, as shown in Expected output.
 
@@ -147,7 +147,7 @@ Received SIGINT, shutting down server
 Server closed
 ```
 
-The port is released immediately — open connections are dropped rather than left to time out — and the process exits with status `0`. To confirm the exit status, press `CTRL+C` in the server's foreground shell and then run:
+The port is released immediately — open connections are dropped rather than left to time out (Node.js 18.2.0 or newer; on 18.0.0–18.1.0 the server waits out the 5 s keep-alive timeout before closing) — and the process exits with status `0`. To confirm the exit status, press `CTRL+C` in the server's foreground shell and then run:
 
 ```bash
 echo $?
