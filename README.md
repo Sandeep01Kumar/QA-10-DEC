@@ -147,12 +147,12 @@ Received SIGINT, shutting down server
 Server closed
 ```
 
-The port is released immediately — open connections are dropped rather than left to time out (Node.js 18.2.0 or newer; on 18.0.0–18.1.0 the server waits out the 5 s keep-alive timeout before closing) — and the process exits with status `0`. To confirm the exit status, press `CTRL+C` in the server's foreground shell and then run:
+The port is released immediately — open connections are dropped rather than left to time out (Node.js 18.2.0 or newer; on 18.0.0–18.1.0 the server waits out the 5 s keep-alive timeout before closing) — and the server process exits with status `0`. To confirm the exit status, press `CTRL+C` in the server's foreground shell and then run:
 
 ```bash
 echo $?
 ```
 
-which prints `0`.
+which prints `0` when you started the server with `node server.js`. With `npm start`, npm itself is the foreground process and receives the interrupt, so the shell reports npm's status instead — `130` — even though the server prints both shutdown lines, releases the port and exits `0`.
 
 If a connection that is still open holds the close pending, pressing `CTRL+C` again forces it: the close never completes, so no `Server closed` line appears, and the process goes from `Received SIGINT, shutting down server` straight to `Forced shutdown, exiting`. When the close had already finished and only the printed output was still being written, the forced line comes last instead, printed after the closed line. Either way the process waits until everything it has printed has been written before it exits, with status `0` — or with the non-zero status an earlier start failure recorded.
