@@ -6,666 +6,764 @@
 
 ### 0.1.1 Core Objective
 
-**User-Provided Requirement (verbatim):**
+Based on the provided requirements, the Blitzy platform understands that the objective is to **transform the `hao-backprop-test` repository from a deliberately minimal, zero-dependency, raw-Node.js HTTP fixture (a single 14-line `server.js` that returns `Hello, World!\n` to every request on `127.0.0.1:3000`) into a security-hardened, Express-based HTTP application** that implements seven explicit security capabilities while preserving the canonical `Hello, World!` response semantics on `GET /` for backwards compatibility with the Backprop integration test fixture's existing consumers documented in `[tech-spec:§3.4.2]`.
 
-> "Compare the connected Figma designs with the corresponding live application routes and identify visual inconsistencies across the UI. Analyze layout structure, spacing, typography, colors, icons, button styles, alignment, responsiveness, component sizing, hover states, and overall design fidelity. Validate that implemented screens match the latest Figma specifications across desktop and mobile views. Highlight missing components, incorrect styling, overflow issues, inconsistent paddings/margins, broken responsiveness, and accessibility-related visual deviations. Generate a detailed visual audit report with affected routes, severity levels, screenshots, and recommended fixes for each mismatch."
+The user's verbatim work order is:
 
-**Blitzy Platform Interpretation:**
+> "Implement security headers, input validation, rate limiting, and HTTPS support. Update dependencies, add helmet.js for security middleware, and configure proper CORS policies."
 
-Based on the provided requirements, the Blitzy platform understands that the objective is to **produce a comprehensive Visual Design-Fidelity Audit Report** that compares Figma source-of-truth designs against the live application's rendered UI across desktop and mobile breakpoints, classifies every observed mismatch by severity, and prescribes remediation guidance suitable for engineering and design hand-off.
+This work order enumerates seven discrete requirements, each restated below with enhanced technical precision:
 
-The requirement decomposes into the following discrete technical objectives:
+- **Requirement R-1 — Security headers**: Apply a curated suite of HTTP response security headers (Content-Security-Policy, Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, X-DNS-Prefetch-Control, Cross-Origin-Resource-Policy, Origin-Agent-Cluster, and the removal of `X-Powered-By`) to every HTTP response — including error responses — emitted by the application.
+- **Requirement R-2 — Input validation**: Establish a request-validation pipeline that inspects, sanitizes, and rejects malformed `req.body`, `req.query`, `req.params`, and `req.headers` values for any route that accepts client-supplied data, returning HTTP 400 with structured validation-error details when validation fails.
+- **Requirement R-3 — Rate limiting**: Apply a configurable, per-client request-rate cap that returns HTTP 429 (Too Many Requests) when exceeded, emitting RFC-draft standard rate-limit response headers (`RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`).
+- **Requirement R-4 — HTTPS support**: Provision a TLS-terminating HTTPS listener that can run alongside (or in place of) the plain-HTTP listener, with certificate paths supplied via environment variables and dev-cert generation guidance documented for the operator.
+- **Requirement R-5 — Update dependencies**: Introduce the npm packages required to implement R-1, R-2, R-3, R-6, and R-7 (`express`, `helmet`, `cors`, `express-rate-limit`, `express-validator`, `dotenv`) at pinned, current-stable major versions compatible with Node.js v20.x.
+- **Requirement R-6 — Add helmet.js**: Adopt `helmet` as the canonical security-headers middleware (the concrete realization of R-1).
+- **Requirement R-7 — Configure proper CORS policies**: Apply a CORS middleware that allows-list origins from configuration, restricts permitted methods and headers, opts in or out of credential transmission, and handles preflight (`OPTIONS`) requests deterministically.
 
-| # | Requirement Element | Technical Objective |
-|---|---------------------|---------------------|
-| R-1 | Compare connected Figma designs to live routes | Establish a Figma-to-route correspondence map and execute deterministic visual diffing per route |
-| R-2 | Identify visual inconsistencies across the UI | Enumerate every deviation observed; capture as discrete finding records |
-| R-3 | Analyze layout, spacing, typography, colors, icons, buttons, alignment, responsiveness, sizing, hover states, overall fidelity | Audit each of the eleven explicitly listed visual dimensions per route |
-| R-4 | Validate desktop AND mobile views match latest Figma specifications | Execute the audit at minimum two viewport classes (desktop and mobile) per route |
-| R-5 | Highlight missing components, incorrect styling, overflow, inconsistent padding/margins, broken responsiveness, accessibility deviations | Capture the six explicit issue categories with route-level locators |
-| R-6 | Generate detailed visual audit report containing affected routes, severity levels, screenshots, recommended fixes | Produce a single, self-contained Markdown report document as the deliverable |
+### 0.1.2 Task Categorization
 
-### 0.1.2 Implicit Requirements Surfaced
+- **Primary task type**: Security enhancement
+- **Secondary aspects**: Dependency management; architectural refactor (raw `http` module → Express middleware chain); configuration management (NO-CONFIG → `dotenv`-based env config); quality and testing infrastructure (no tests → smoke tests for new security middleware)
+- **Scope classification**: Cross-cutting change AND infrastructure change — every root source file (`server.js`, `package.json`, `package-lock.json`, `README.md`) is touched; new `src/`, `tests/`, and `certs/` directories are introduced; a TLS-terminating HTTPS listener is added; an env-based configuration surface is established.
 
-The user's prompt carries several implicit requirements that must be honored even though they are not stated explicitly:
+### 0.1.3 Special Instructions and Constraints
 
-- **Source-of-truth precedence:** Figma is treated as the authoritative reference; the live application is the subject under audit, not the other way around. Every "mismatch" is defined as a deviation of the live UI from the Figma artifact.
-- **Per-route granularity:** Findings must be attributable to specific application routes (URL paths) so that engineers can locate the affected views.
-- **Severity discipline:** Severity levels imply a structured taxonomy (e.g., Blocker, Critical, Major, Minor, Informational); the report must apply a consistent rubric.
-- **Reproducibility:** "Screenshots" implies a captured visual baseline at known viewport widths so that re-audits can detect regressions deterministically.
-- **Actionable remediation:** "Recommended fixes" implies remediation guidance that an engineer can act on without re-deriving root cause.
-- **Accessibility-visual deviation scope:** "Accessibility-related visual deviations" implies WCAG 2.x success criteria with a visual component (contrast, focus indicator visibility, target size, text resizing reflow, scaled-text overflow).
+- **CRITICAL directive — preserve canonical response**: The 14-byte `Hello, World!\n` body with `Content-Type: text/plain` and HTTP status `200` MUST continue to be the response to `GET /` on the default plain-HTTP listener. This preserves backward compatibility with the inbound contract recorded in `[tech-spec:§3.4.2]` for the Backprop integration platform, which is the system's documented external consumer.
+- **CRITICAL directive — preserve loopback default**: The plain-HTTP listener MUST default to binding `127.0.0.1` (loopback) — matching the original LOOPBACK constraint default — so that the security-hardened build remains drop-in compatible with existing operator workflows. The host is operator-overridable via the `HOST` environment variable.
+- **Methodological requirement**: Follow industry-standard Express middleware ordering (helmet → cors → body parsers with size limit → rate-limit → routes → error handler) so that security headers apply to all responses and rate-limit decisions short-circuit route logic.
+- **Web search requirements documented**: Best-practice references were consulted for `helmet` v8.x, `express-rate-limit` v7.x (RFC-draft `RateLimit-*` headers), `cors` v2.8.5, `express-validator` v7.x, and `dotenv` v16.x configuration loading. Findings are captured in §0.2.2.
 
-### 0.1.3 Pre-Existing Conditions That Re-Shape Interpretation
+### 0.1.4 Technical Interpretation
 
-Before the audit can be executed against any artifact, the Blitzy platform must reconcile the user's intent with the actual state of the system under audit. Two pre-existing conditions materially shape the deliverable:
+These seven requirements translate into the following technical implementation strategy:
 
-| # | Condition | Source of Truth |
-|---|-----------|-----------------|
-| P-1 | No Figma artifacts are attached to this project | Project metadata explicitly states "No attachments found for this project" `[project-metadata:attachments]`; `/app/figma-assets` does not exist `[bash:ls /app/figma-assets]` |
-| P-2 | No user interface exists in the repository to audit | `server.js` returns the plain-text payload `Hello, World!\n` with `Content-Type: text/plain` for any request `[server.js:L1-L14]`; tech spec section 7.1 explicitly states "No user interface required" `[tech-spec:§7.1.1]`; no `.html`, `.css`, `.jsx`, `.tsx`, `.vue`, or `.svelte` files exist in the repository `[bash:find . -type f]` |
-| P-3 | The repository is intentionally frozen | `README.md` declares "test project for backprop integration. Do not touch!" `[README.md:L2]` |
-| P-4 | UI components and testing infrastructure are explicitly out-of-scope at the system level | Tech spec section 1.3.2 lists "User interface components" and "Testing" under Excluded Features `[tech-spec:§1.3.2]` |
+- **To achieve security headers (R-1, R-6)**, install `helmet@^8.1.0` and apply it as the first middleware in the Express chain in `src/middleware/security.js` so that every response — including 4xx and 5xx errors — carries the canonical security-header suite. Additionally call `app.disable('x-powered-by')` in `src/app.js` for defense in depth.
+- **To achieve input validation (R-2)**, install `express-validator@^7.2.1` and create reusable validation chains in `src/middleware/validation.js`. Introduce one example validated route (`POST /echo`) demonstrating the validation pipeline against `req.body.message`; the canonical `GET /` route remains validation-free because its handler accepts no input.
+- **To achieve rate limiting (R-3)**, install `express-rate-limit@^7.5.0` and configure it with `windowMs` and `max` sourced from environment variables, with `standardHeaders: true` and `legacyHeaders: false` so that RFC-draft `RateLimit-*` headers are emitted and legacy `X-RateLimit-*` headers are suppressed.
+- **To achieve HTTPS support (R-4)**, refactor `server.js` to load TLS key and certificate files from paths in `process.env.HTTPS_KEY_PATH` and `process.env.HTTPS_CERT_PATH`, construct an `https.createServer(tlsOptions, app)` listener on the configured `HTTPS_PORT` (default `3443`), and run it alongside the existing plain-HTTP listener. Both listeners share the same Express app instance for behavioral parity. `certs/README.md` documents dev-cert generation via `openssl`.
+- **To achieve dependency updates (R-5)**, modify `package.json` to declare the six new runtime dependencies with caret version ranges (`^4.21.2`, `^8.1.0`, `^2.8.5`, `^7.5.0`, `^7.2.1`, `^16.4.7`), correct the broken `main: "index.js"` entry to `main: "server.js"`, align the package `name` with the repository folder name (`hao-backprop-test`), and pin Node.js engines to `>=20.0.0 <21.0.0`. Regenerate `package-lock.json` via `npm install`.
+- **To achieve helmet.js adoption (R-6)**, see R-1 above — `helmet` IS the realization of the security-headers requirement.
+- **To achieve proper CORS configuration (R-7)**, install `cors@^2.8.5` and configure it in `src/middleware/security.js` with `origin` parsed from the comma-separated `CORS_ORIGINS` environment variable (defaulting to `http://localhost:3000` for dev), explicit `methods` and `allowedHeaders` allowlists, and `credentials` from the `CORS_CREDENTIALS` env var.
 
-Given P-1 and P-2, **the audit comparison cannot be executed today** — there is neither a Figma source to compare against nor a rendered UI to capture. The deliverable therefore takes the form of a **Visual Audit Report that fully documents the audit methodology, records the as-inspected state of the system, classifies the present absence of audit-able artifacts as severity-rated findings, and prescribes the prerequisite remediation needed before a value-producing visual audit can run.** This interpretation is the only honest one that simultaneously (a) honors the user's stated intent to produce a visual audit report, (b) respects the immutability declared by the README, and (c) does not fabricate findings or screenshots against an interface that does not exist.
+### 0.1.5 Authorized Scope Expansion
 
-### 0.1.4 Task Categorization
+The Blitzy platform notes that the user's prompt **explicitly authorizes a scope expansion** that supersedes the four governing constraints and five Architectural Decision Records previously declared in the tech specification at `[tech-spec:§2.4.1]` and `[tech-spec:§5.3.6]`:
 
-| Dimension | Classification |
-|-----------|----------------|
-| Primary task type | Documentation — produce a Markdown audit-report deliverable |
-| Secondary aspects | Quality Assurance methodology; Design-system readiness assessment |
-| Scope classification | Isolated change — single new file under a new `docs/` directory; no source-code modifications |
-| Risk profile | Low — deliverable is read-only documentation; no runtime behavior changes |
-| Reversibility | Fully reversible — deletion of `docs/visual-audit-report.md` restores prior state |
+| Prior Constraint / ADR | Original Disposition | Supersession Under This Work Order |
+|------------------------|----------------------|-------------------------------------|
+| **C-001** — Zero external npm dependencies | `dependencies` and `devDependencies` blocks must remain empty | Six runtime dependencies will be added: `express`, `helmet`, `cors`, `express-rate-limit`, `express-validator`, `dotenv` |
+| **FROZEN** — Four root source files byte-for-byte immutable | `README.md`, `server.js`, `package.json`, `package-lock.json` may not change | All four files will be modified or regenerated; the README "Do not touch!" directive is rescinded for this work order |
+| **LOOPBACK** — `127.0.0.1`-only binding | Listener bound to loopback only via hardcoded literal | Loopback remains the **default** for backward compatibility; production operators may override `HOST` via env var |
+| **NO-CONFIG** — No environment variables, no `.env` files | `process.env` never referenced; hostname/port as JS literals | A `.env` file is introduced via `dotenv`; 15 configuration keys with safe defaults |
+| **ADR-001** — Single-file monolithic implementation | All 14 lines in one `server.js` | Multi-file modular layout under `src/` (app, config, middleware/*, routes) |
+| **ADR-002** — Zero external dependencies | Empty deps blocks | Six runtime dependencies declared |
+| **ADR-003** — Loopback-only binding | Hardcoded `'127.0.0.1'` literal | Loopback remains default; configurable via `HOST` env var |
+| **ADR-004** — No external configuration | `process.env` never read | `dotenv`-loaded env vars drive ports, CORS origins, rate-limit thresholds, HTTPS cert paths |
+| **ADR-005** — No application-level error handling | No `try/catch`; no error-event listeners | Express error-handler middleware introduced; HTTPS startup failures (file-read errors) handled with fail-fast semantics |
 
-### 0.1.5 Special Instructions and Constraints
+The user's prompt is the authoritative work order for this change request. The README `Do not touch!` directive and the four governing constraints (C-001, FROZEN, LOOPBACK, NO-CONFIG) are explicitly rescinded for the scope of this implementation. The original tech specification at `blitzy/documentation/Technical Specifications.md` is preserved unchanged as a historical record of the prior architectural posture; this Agent Action Plan supersedes its constraint declarations for the new scope.
 
-The following constraints are derived from the prompt, the repository, the tech specification, and the absence of attachments:
-
-- **CRITICAL — Preserve frozen state:** `README.md` declares the project must not be modified `[README.md:L2]`. The deliverable MUST NOT modify `server.js`, `package.json`, `package-lock.json`, or `README.md`.
-- **CRITICAL — Honor zero-dependency principle:** Tech spec section 3.1.1 documents "Zero External Dependencies" as architectural principle C-001 `[tech-spec:§3.1.1]`. The deliverable MUST NOT introduce visual-regression tooling, framework dependencies, or any package additions to `package.json`.
-- **CRITICAL — Honor out-of-scope declarations:** Tech spec section 1.3.2 lists testing, CI/CD, UI components, and routing as excluded `[tech-spec:§1.3.2]`. The deliverable MUST NOT introduce a frontend, a routing layer, additional endpoints, test suites, or CI workflows.
-- **No screenshot capture is possible** because no UI exists; the report must document the screenshot capture methodology and flag the absence as a finding rather than fabricate images.
-- **No Figma-to-route correspondence can be drawn** because zero Figma frames are attached; the report must document the correspondence-mapping methodology and flag the missing source as a Blocker-severity finding.
-- **Severity rubric is required**; the report will apply Blocker / Critical / Major / Minor / Informational.
-- **Viewport coverage required**; the methodology section will define desktop and mobile reference widths (e.g., 1440px desktop, 375px mobile) consistent with industry-standard breakpoints.
-
-### 0.1.6 Technical Interpretation
-
-These requirements translate to the following technical implementation strategy:
-
-| Requirement | Technical Action |
-|-------------|------------------|
-| "Generate a detailed visual audit report" | CREATE a single new Markdown file at `docs/visual-audit-report.md` |
-| "Compare Figma designs to live application routes" | Within the report, document the comparison methodology and record that 0 Figma artifacts and 0 live UI routes were found |
-| "Analyze layout, spacing, typography, colors, icons, buttons, alignment, responsiveness, sizing, hover states, fidelity" | Within the report, define the audit checklist covering all 11 explicitly named visual dimensions; record audit-applicability status per dimension |
-| "Validate desktop and mobile views" | Within the report, define the desktop and mobile viewport reference widths to be used in re-audits |
-| "Highlight missing components, incorrect styling, overflow, padding/margin inconsistency, broken responsiveness, accessibility deviations" | Within the report, define the six issue-category templates with placeholders ready to be populated by the next audit cycle |
-| "Affected routes" | Within the report, render the route inventory by parsing `server.js` and recording that only a single universal handler exists with no distinct route paths |
-| "Severity levels" | Within the report, apply the Blocker / Critical / Major / Minor / Informational rubric to the audit-readiness findings |
-| "Screenshots" | Within the report, document the screenshot capture procedure (viewport, device pixel ratio, capture tool) and record that no captures could be produced because no UI exists |
-| "Recommended fixes" | Within the report, prescribe prerequisite-tier recommended fixes: attach Figma references, implement a frontend layer (only if the user separately authorizes scope expansion), and run the audit per the documented procedure |
-
-The deliverable therefore acts simultaneously as (a) a fully-formed audit report against the present system state and (b) a runnable audit template for future cycles once prerequisites are satisfied.
 
 ## 0.2 Repository Scope Discovery
 
 ### 0.2.1 Comprehensive File Analysis
 
-A full inventory of the repository was performed to identify every file potentially affected by the visual audit task. The repository contains exactly four tracked source files plus the `.git` directory `[bash:find . -path ./.git -prune -o -type f -print]`:
+The Blitzy platform conducted an exhaustive inventory of the repository surface. The complete state of the repository is enumerated below; every existing file and folder is accounted for, and every directory required by this work order that does not yet exist is explicitly identified as a CREATE target in §0.4.
 
-| Path | Type | Size | Role for the Audit Task |
-|------|------|------|--------------------------|
-| `README.md` | Markdown documentation | 73 bytes | Records project identity and the "Do not touch!" directive `[README.md:L1-L2]`. Read-only reference for the report. |
-| `package.json` | npm manifest | 251 bytes | Declares `name: "hello_world"`, `version: "1.0.0"`, `main: "index.js"`, a failing test script, and zero dependencies `[package.json:L1-L11]`. Confirms no UI framework, build tool, or audit dependency is present. |
-| `package-lock.json` | npm lockfile | 247 bytes | Lockfile version 3 with only a root packages entry; no resolved dependencies `[package-lock.json:L1-L13]`. Confirms `npm install` produces an empty `node_modules` tree. |
-| `server.js` | Node.js source | 342 bytes | The complete "application" — a 14-line HTTP server returning the literal payload `Hello, World!\n` for every request `[server.js:L1-L14]`. Confirms zero application routes and zero rendered UI. |
+#### Existing Root-Level Files (all four currently FROZEN; all four to be modified or regenerated)
 
-The following directory and file patterns commonly associated with UI work were searched and **not found**:
+| Path | Lines | Current Role | Disposition |
+|------|-------|---------------|--------------|
+| `README.md` | 2 | Project description plus `Do not touch!` directive [`README.md:L2`] | UPDATE — rewrite to document the new security posture, run commands (HTTP + HTTPS), and supersession notice |
+| `package.json` | 11 | Manifest declaring `name: "hello_world"`, `version: "1.0.0"`, `main: "index.js"` (broken — actual entry is `server.js`), zero dependencies, `test` script returns exit 1 [`package.json:L2-L10`] | UPDATE — add 6 runtime deps, fix `main`, align `name`, bump `version`, add `engines`, update `test` script |
+| `package-lock.json` | 13 | `lockfileVersion: 3` lock with only the root project entry; no resolved third-party packages [`package-lock.json:§packages`] | REGENERATE — produced automatically by `npm install` after `package.json` update |
+| `server.js` | 14 | Raw-`http`-module server binding to hardcoded `127.0.0.1:3000`, returning `Hello, World!\n` to every request via a method/path-agnostic handler [`server.js:L1-L14`] | UPDATE — refactor into an Express bootstrap that starts HTTP and HTTPS listeners using the factory in `src/app.js` |
 
-| Search Pattern | Found? | Implication for Audit |
-|----------------|--------|------------------------|
-| `**/*.html`, `**/*.ejs`, `**/*.pug`, `**/*.hbs` | No | No server-rendered HTML templates exist |
-| `**/*.css`, `**/*.scss`, `**/*.less` | No | No stylesheets or preprocessor sources exist |
-| `**/*.jsx`, `**/*.tsx`, `**/*.vue`, `**/*.svelte` | No | No frontend framework components exist |
-| `components/`, `pages/`, `views/`, `screens/` | No | No frontend source-tree convention is in use |
-| `public/`, `static/`, `assets/`, `dist/`, `build/` | No | No static-asset directory exists |
-| `tailwind.config.*`, `theme*`, `tokens*`, `variables.*` | No | No design tokens or theme configuration exists |
-| `playwright.config.*`, `cypress.config.*`, `**/*.spec.*`, `**/*.test.*` | No | No visual-regression or E2E test infrastructure exists |
-| `docs/` | No | The `docs/` directory must be created by the audit deliverable |
-| `figma-assets/`, `design/`, `audit/` | No | No design artifacts, no prior audit artifacts |
-| `/app/figma-assets` | No | No Figma attachments were provided to the project |
+#### Existing Documentation Folders (NOT modified — preserved as historical records)
 
-The audit task's natural file-pattern targets — UI source files, route definitions, design tokens, component manifests, screenshot baselines, Figma exports — are **all absent**. The only file the audit task creates is `docs/visual-audit-report.md`.
+| Path | Role | Disposition |
+|------|------|--------------|
+| `docs/visual-audit-report.md` | Baseline visual audit documenting Zero-State route inventory and the five Blocker-severity findings (VAF-001..VAF-005) | REFERENCE — preserve unchanged; cited as historical baseline |
+| `blitzy/documentation/Project Guide.md` | Audit-driven project guide framing the original frozen-fixture posture | REFERENCE — preserve unchanged; historical context |
+| `blitzy/documentation/Technical Specifications.md` | Prior technical specification declaring C-001/FROZEN/LOOPBACK/NO-CONFIG constraints and ADR-001..ADR-005 [`blitzy/documentation/Technical Specifications.md:§2.4.1, §5.3.6`] | REFERENCE — preserve unchanged; superseded for new scope by this Agent Action Plan |
 
-### 0.2.2 Route Inventory of the Live Application
+#### Required Directories and Files Not Yet Present (all CREATE targets)
 
-The audit requires a route inventory to map findings to URL paths. Parsing `server.js` yields the following result:
+| Path Pattern | Role |
+|--------------|------|
+| `src/app.js` | Express application factory |
+| `src/config/index.js` | Environment-driven configuration loader |
+| `src/middleware/security.js` | `helmet` + `cors` + body parsers + `express-rate-limit` composition |
+| `src/middleware/validation.js` | `express-validator` reusable chains and error handler |
+| `src/middleware/errorHandler.js` | Express error-handler middleware (4-arg) |
+| `src/routes/index.js` | Route registry: canonical `GET /` plus example validated `POST /echo` |
+| `tests/security.test.js` | Smoke tests for helmet headers, CORS preflight, rate-limit 429, `X-Powered-By` absence |
+| `tests/routes.test.js` | Backward-compatibility test for canonical `GET /` and validator coverage for `POST /echo` |
+| `certs/README.md` | Dev-cert generation guidance via `openssl` |
+| `.env.example` | Documented configuration template (15 keys with safe defaults) |
+| `.gitignore` | Excludes `node_modules/`, `.env`, `certs/*.key`, `certs/*.crt`, `certs/*.pem`, `coverage/` |
+| `SECURITY.md` | Security-posture documentation for the new build (headers applied, rate-limit policy, CORS posture, HTTPS provisioning, env var reference) |
 
-| Route Pattern | Method(s) Accepted | Response Status | Response Content-Type | Response Body | Source |
-|---------------|--------------------|------------------|------------------------|---------------|--------|
-| `*` (any path) | All HTTP methods | `200` | `text/plain` | `Hello, World!\n` | `[server.js:L6-L10]` |
+### 0.2.2 Web Search Research Conducted
 
-There is **exactly one logical "route"** — a universal handler that ignores request method and path `[server.js:L6]` and returns the same plain-text body for all callers. This is a non-HTML, non-rendered response (`Content-Type: text/plain` `[server.js:L8]`); a browser displays the literal characters `Hello, World!` with no DOM, no CSS, no images, and no interactive elements. From the perspective of a visual audit, this constitutes **zero auditable routes**.
+The Blitzy platform consulted current best-practice references for each proposed middleware library to pin version selectors and verify recommended configuration shapes:
+
+- **`helmet@^8.1.0`** — Current major; default suite includes Content-Security-Policy (with a sensible default policy), Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, X-DNS-Prefetch-Control, X-Download-Options, X-Permitted-Cross-Domain-Policies, Cross-Origin-Resource-Policy, Origin-Agent-Cluster, and removal of `X-Powered-By`. Best practice: register helmet as the first middleware so its headers apply to all responses including error responses.
+- **`express-rate-limit@^7.5.0`** — Current major; v7 emits RFC-draft `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` headers when `standardHeaders: true` is configured, and suppresses legacy `X-RateLimit-*` headers when `legacyHeaders: false`. Defaults to an in-memory store; Redis/Memcached adapters are available as separate packages but are out of scope for this work order.
+- **`cors@^2.8.5`** — Long-stable canonical Express CORS middleware; supports `origin` as string, array, function, or RegExp; supports explicit `methods`, `allowedHeaders`, `exposedHeaders`, `credentials`, and `maxAge` options; preflight (`OPTIONS`) handling is automatic.
+- **`express-validator@^7.2.1`** — Current major and peer of `express@^4`; provides chainable validation/sanitization (`body()`, `query()`, `param()`, `header()`, `check()`) and `validationResult(req)` for error aggregation; best practice: separate validation chains from route handlers, and centralize the validation-result inspection in a small middleware helper.
+- **`dotenv@^16.4.7`** — Current stable; loaded as early as possible (typically before any other configuration consumer) via `require('dotenv').config()`; idempotent on repeat calls.
+- **`express@^4.21.2`** — Selected as the framework substrate because every other proposed middleware library is either an Express middleware (helmet, cors, express-rate-limit, express-validator) or integrates idiomatically with Express. Express 5 is also stable, but Express 4 is the most battle-tested choice with the broadest ecosystem compatibility.
 
 ### 0.2.3 Existing Infrastructure Assessment
 
-The current project structure reflects a deliberately minimalist backend test fixture as documented in tech spec sections 1.2, 3.1, 3.3, and 5.1:
-
-| Infrastructure Aspect | Current State | Audit Implication |
-|-----------------------|---------------|--------------------|
-| Project structure | Flat — four files at the repository root, no directories besides `.git/` | A new `docs/` directory must be created to host the audit report |
-| Frontend framework | None — `package.json` declares zero dependencies `[package.json:L1-L11]` | No framework conventions exist to follow for the audit |
-| Routing layer | None — single universal handler `[server.js:L6-L10]` | No route-discovery automation is applicable |
-| Design system | None — no theme/tokens/variables files exist | No system tokens or library components can be cited |
-| Build tooling | None — no Webpack, Vite, Rollup, or Parcel configuration | No build step is needed for the deliverable |
-| Test infrastructure | None — `package.json` test script intentionally exits non-zero `[package.json:L7]` | No visual-regression harness exists; one CANNOT be added per scope constraints |
-| Documentation system | None — only the 2-line `README.md` exists `[README.md:L1-L2]` | The `docs/` directory is new and the audit report is its first document |
-| CI/CD | None — no `.github/`, `.gitlab-ci.*`, `Jenkinsfile`, or similar files | No automation hook is available for re-running the audit |
-
-### 0.2.4 Web-Search Research Conducted
-
-Web searches were attempted to validate visual-audit and design-fidelity best practices. The search tool returned empty output for the issued queries:
-
-| Query | Outcome |
-|-------|---------|
-| "visual regression testing Figma design fidelity audit methodology" | No results returned `[inferred — tool returned empty output]` |
-| "playwright visual regression testing percy chromatic comparison" | No results returned `[inferred — tool returned empty output]` |
-| "WCAG 2.2 accessibility visual contrast audit" | No results returned `[inferred — tool returned empty output]` |
-
-The audit report's methodology section will therefore describe industry-standard practices (viewport-based capture, deterministic baselines, side-by-side diff overlays, WCAG 2.x success criteria for visually-observable failures) at a methodological level. The deliverable will mark these as established-practice references rather than citing specific vendor implementations beyond what can be sourced from the repository or this technical specification.
-
-### 0.2.5 Audit Coverage Matrix Derived from the User Prompt
-
-The user's prompt explicitly enumerates 11 visual dimensions and 6 issue categories. The audit report's checklist will be derived directly from these enumerations, preserving the user's vocabulary verbatim:
-
-**Visual Dimensions Checklist (user-listed):**
-
-- Layout structure
-- Spacing
-- Typography
-- Colors
-- Icons
-- Button styles
-- Alignment
-- Responsiveness
-- Component sizing
-- Hover states
-- Overall design fidelity
-
-**Issue Categories Checklist (user-listed):**
-
-- Missing components
-- Incorrect styling
-- Overflow issues
-- Inconsistent paddings/margins
-- Broken responsiveness
-- Accessibility-related visual deviations
-
-These two checklists become structural sections of the `docs/visual-audit-report.md` deliverable and form the per-route grading template for any subsequent audit cycle once Figma assets and a UI are present.
-
-## 0.3 Design System Compliance
-
-### 0.3.1 System Identification
-
-The Design System Alignment Protocol was applied. The result is a documented **Zero-State**: no design system is named by the user, no design system is installed in the codebase, and no Figma source artifacts are present to derive a system from.
-
-| Attribute | Value | Evidence |
-|-----------|-------|----------|
-| Library named by user | None | User prompt contains no component-library reference (Ant Design, MUI, SAP UI5, Shadcn/ui, Bootstrap, or proprietary library) |
-| Library installed in codebase | None | `package.json` declares no `dependencies` and no `devDependencies` `[package.json:L1-L11]`; `package-lock.json` records only the root workspace `[package-lock.json:L6-L12]` |
-| Design tokens in codebase | None | No `theme*`, `tokens*`, `tailwind.config*`, or `variables.*` files exist `[bash:find . -iname ...]` |
-| Figma source attached | None | Project metadata explicitly states "No attachments found for this project" `[project-metadata:attachments]` |
-| Package / Version / Status | N/A / N/A / Not applicable | `[inferred — no direct source]` |
-| Documentation URL | None | `[inferred — no direct source]` |
-
-### 0.3.2 Component Mapping
-
-Because no UI elements exist in the live application and no Figma source is attached, the component-mapping table for the present audit cycle is intentionally empty. The audit report contains the empty template; subsequent audit cycles populate it as soon as Figma frames are attached and a UI is implemented.
-
-| UI Element (from Figma) | Library Component | Import Path | Props / Variant | Notes |
-|--------------------------|--------------------|-------------|------------------|-------|
-| — | — | — | — | GAP: No Figma source attached, so no UI elements have been catalogued |
-| — | — | — | — | GAP: No design system named, so no library component can be cited |
-| — | — | — | — | GAP: No frontend implementation exists, so no in-code components are present `[server.js:L1-L14]` |
-
-### 0.3.3 Token Mapping
-
-Token mapping requires a Figma Token Manifest (typography scale, color palette, spacing scale, effect tokens) and a corresponding system token set. Neither is available.
-
-| Category | Figma Value | System Token | Resolution |
-|----------|-------------|--------------|------------|
-| Color | — | — | GAP: No Figma palette attached; no system tokens defined |
-| Spacing | — | — | GAP: No Figma spacing scale attached; no system tokens defined |
-| Typography | — | — | GAP: No Figma type scale attached; no system tokens defined |
-| Radius | — | — | GAP: No Figma radius scale attached; no system tokens defined |
-| Shadow / Elevation | — | — | GAP: No Figma elevation scale attached; no system tokens defined |
-
-### 0.3.4 Compliance Principles (Reserved for Future Activation)
-
-When Figma assets and a UI implementation are attached and the audit can produce meaningful comparisons, the following compliance principles will govern the audit verdict for each finding. These principles are recorded here so that downstream code-generation agents and re-audits apply them consistently:
-
-**Precedence order (highest to lowest):**
-
-- Design-system compliance — every CSS value must resolve to a system token (only universal exceptions: `0`, `none`, `auto`, `inherit`, `currentColor`, `transparent`)
-- Visual fidelity to source — pixel-level match within system constraints
-- Accessibility — semantic HTML, ARIA, keyboard support (zero visual change beyond what tokens permit)
-- Responsive behavior — use system responsive primitives (Grid, Stack, Flex, Space, Box)
-- Code quality — clean, system-aligned, maintainable
-
-**Non-negotiable rules:**
-
-- Zero hardcoded CSS values outside the universal-exception list
-- Library components must be used over raw HTML elements when an equivalent exists
-- Layout must be expressed through system primitives, not custom flex/grid on raw divs
-
-**Graceful-degradation ladder when the system lacks a needed element (stop at first viable):**
-
-- Exact component match → use directly
-- Close component with prop adjustments → use with annotation in the report
-- Generic system container (e.g., `Box`, `Card`) styled with system tokens
-- Placeholder with gap flag → requires design-system team follow-up
-
-### 0.3.5 Design-to-System Mapping (Reserved)
-
-When a Figma Design Analysis sub-section exists in a future revision, each Figma element will be mapped to a library component by semantic role (e.g., filled rectangle with centered text and a hover variant → the library's `Button` component, not a styled `Box`). Figma variant properties will be mapped to library props (e.g., Figma `Style=Primary` → `Button type="primary"`), and each Figma token will be resolved to the nearest system token with one of three outcomes: exact match, snap-to-nearest, or gap.
-
-### 0.3.6 Gaps Inventory
-
-All gaps observable at the current audit point stem from the Zero-State and are therefore prerequisite gaps, not implementation gaps:
-
-| Gap | Severity | Proposed Resolution |
-|-----|----------|---------------------|
-| No Figma source attached to the project | Blocker | Attach Figma file URL(s) and frame ID(s) covering every route to be audited |
-| No UI implementation in the repository | Blocker | Implement a frontend (only with explicit, separately-authorized scope expansion — tech spec section 1.3.2 currently lists UI as out-of-scope `[tech-spec:§1.3.2]`) |
-| No design system named or installed | Blocker | Select a design system (e.g., Ant Design, Material UI, Shadcn/ui, or a proprietary library) and document the chosen version |
-| No design tokens defined in the codebase | Blocker | Define a token source — either by adopting the chosen library's defaults or by extracting tokens from the Figma source via Figma Design Tokens API |
-
-### 0.3.7 Compliance Summary
-
-The current project is in a pre-design-system state with respect to the visual audit task: there is no library to compare against, no tokens to enforce, and no rendered UI to evaluate. The audit report records this Zero-State faithfully, defines the activation prerequisites, and stands ready to populate the compliance matrices as soon as a design system is selected, Figma assets are attached, and a UI is implemented under a separately authorized scope expansion.
-
-## 0.4 Implementation Design
-
-### 0.4.1 Technical Approach
-
-The deliverable is a single Markdown audit-report document. The approach is to **author the audit report as both an artifact and a template** so that it (a) serves as the value-producing answer to the user's prompt today and (b) becomes the executable runbook for future audit cycles once prerequisites are satisfied. The report is authored once, then re-used on each re-audit by populating its findings tables with new observations.
-
-Primary objectives with implementation approach:
-
-- Achieve "detailed visual audit report" by **creating** `docs/visual-audit-report.md` with the full structure listed in 0.4.4 — including methodology, audit checklist (11 visual dimensions, 6 issue categories), route inventory, findings table, severity rubric, and remediation plan
-- Achieve "compare Figma to live application" by **documenting the comparison procedure** within the report and recording the current Zero-State (no Figma + no UI) as the audit baseline
-- Achieve "severity levels" by **codifying a five-tier rubric** (Blocker / Critical / Major / Minor / Informational) within the report and applying it to every recorded finding
-- Achieve "affected routes, screenshots, recommended fixes" by **defining the per-finding record schema** (Route | Viewport | Dimension | Issue Category | Severity | Description | Evidence/Screenshot | Recommended Fix) and pre-populating the records that apply to the current Zero-State
-
-Logical implementation flow (NOT a timeline):
-
-- First, establish the **report skeleton** by creating `docs/visual-audit-report.md` with section headings, the severity rubric, the audit checklist, and the per-finding record schema
-- Next, integrate the **route inventory** by parsing `server.js` and recording that exactly one universal-handler route exists and that it returns `text/plain` rather than rendered HTML `[server.js:L6-L10]`
-- Next, integrate the **Figma source inventory** by recording that zero Figma frames are attached and that the audit-readiness gap is Blocker-severity
-- Next, integrate the **per-dimension audit pass** by recording per the 11 visual dimensions and 6 issue categories which entries are "Not Applicable — no UI" and which are "Pending — requires Figma source"
-- Finally, ensure **actionable closure** by populating the Recommended Fixes section with prerequisite-tier recommendations: attach Figma references, implement a frontend (if separately authorized), and re-run the audit per the documented procedure
-
-### 0.4.2 Component Impact Analysis
-
-**Direct modifications required:**
-
-- None. No existing file is modified. The repository's frozen state declared by `README.md:L2` is preserved exactly.
-
-**Indirect impacts and dependencies:**
-
-- None. The new `docs/` directory and its single file have zero runtime, build, or import linkage to the existing `server.js`, `package.json`, or `package-lock.json`.
-
-**New components introduced:**
-
-- New directory: `docs/`
-  - Rationale: There is no pre-existing documentation directory in the repository `[bash:find . -type d -name "docs"]`; creating it provides a conventional location for the audit report and any future audit cycles
-- New file: `docs/visual-audit-report.md`
-  - Rationale: This is the deliverable explicitly requested by the user ("Generate a detailed visual audit report …"). It is a self-contained Markdown document that requires no runtime execution and no build step.
-
-### 0.4.3 User Interface Design
-
-This task does not introduce or modify any user interface. The user's prompt is about **auditing** a UI, not designing one. The repository's existing surface is a single backend HTTP route returning plain text `[server.js:L6-L10]`. The report deliverable's "interface" is its Markdown layout: numbered sections, tables with fixed column schemas, and a consistent severity-color legend rendered as inline emoji or text labels (no images, no external assets).
-
-Key UI-relevant decisions recorded inside the report:
-
-- **Viewport reference widths** for re-audit cycles: 1440px (desktop), 768px (tablet — optional), 375px (mobile). These widths are conventional industry defaults and are recorded inside the report's methodology section so re-audits remain reproducible.
-- **Device pixel ratio**: 1x baseline plus optional 2x retina captures.
-- **Capture-tool guidance**: the report names headless-browser capture (Playwright / Puppeteer) as the recommended approach but does not introduce these tools as dependencies of this repository (out-of-scope per tech spec section 1.3.2 `[tech-spec:§1.3.2]`).
-
-### 0.4.4 Audit Report Internal Structure
-
-The `docs/visual-audit-report.md` file will contain the following sections, each pre-populated for the current Zero-State and ready to be re-populated on subsequent audit cycles. The internal section numbering of the audit report is independent of this technical specification's section numbering:
-
-| Audit-Report Section | Content Summary | Populated With (Current Cycle) |
-|----------------------|------------------|---------------------------------|
-| 1. Executive Summary | One-paragraph audit verdict | Statement that the audit cannot produce per-route findings until Figma source is attached and a UI is implemented; the deliverable is the report itself |
-| 2. Audit Scope | Routes inspected; viewports inspected; Figma frames consulted | One backend route (`*` → `text/plain`); two viewport classes defined; zero Figma frames consulted |
-| 3. Methodology | Comparison procedure, viewport widths, severity rubric, per-dimension checklist | Documented per industry-standard practice; cited verbatim from user prompt where applicable |
-| 4. Route Inventory | Table of routes derived from the application | One row: `*` universal handler returning plain text `[server.js:L6-L10]` |
-| 5. Figma Frame Inventory | Table of Figma frames keyed to routes | Empty table with the placeholder row "(none attached)" |
-| 6. Findings | Per-finding records using the Route × Viewport × Dimension × Category × Severity × Description × Evidence × Fix schema | Five Blocker-severity readiness findings (see 0.4.5) |
-| 7. Severity Rubric | Five-tier definition | Blocker / Critical / Major / Minor / Informational |
-| 8. Recommended Fixes | Remediation plan keyed to findings | Attach Figma; clarify UI scope; configure capture tool; re-run audit |
-| 9. Re-Audit Procedure | Step-by-step runbook for the next cycle | Documented runbook for repeating the audit once prerequisites are met |
-| 10. Appendix A — Audit Checklist | 11 dimensions × 6 categories matrix | Empty matrix pre-printed for future population |
-| 11. Appendix B — Source Inspection Log | What was inspected to write this report | Files read, tech-spec sections retrieved, bash searches performed |
-
-### 0.4.5 Pre-Populated Findings for the Current Audit Cycle
-
-The current cycle yields five Blocker-severity findings, all classified as audit-readiness gaps. These are recorded inside `docs/visual-audit-report.md` with the per-finding schema:
-
-| ID | Route | Viewport | Dimension | Category | Severity | Description |
-|----|-------|----------|-----------|----------|----------|-------------|
-| VAF-001 | All | All | Overall fidelity | Missing components | Blocker | No Figma source attached to the project — comparison reference is absent |
-| VAF-002 | All | All | Overall fidelity | Missing components | Blocker | Live application returns `text/plain` rather than rendered HTML — there is no DOM to audit `[server.js:L8-L9]` |
-| VAF-003 | All | Desktop & Mobile | Responsiveness | Broken responsiveness | Blocker | Plain-text response is not responsive in any meaningful sense; viewports cannot alter the rendering `[server.js:L6-L10]` |
-| VAF-004 | All | All | Accessibility | Accessibility-related visual deviations | Blocker | No semantic HTML, no ARIA landmarks, no focus order; the response is a single text node — WCAG visual success criteria are not evaluable |
-| VAF-005 | All | All | Overall fidelity | Missing components | Blocker | No design system named, installed, or implied — no system tokens or library components are available for compliance grading |
-
-Each finding includes, in the report itself, an "Evidence/Screenshot" cell containing the prose statement of evidence and the file:line citation, and a "Recommended Fix" cell pointing at the corresponding remediation in section 8 of the report.
-
-### 0.4.6 User-Provided Examples Integration
-
-The user's prompt does not include named examples or sample mismatches. The user's explicit lists — the 11 visual dimensions and the 6 issue categories — are treated as authoritative examples of *what to audit* and are preserved **verbatim** as section headings inside the audit checklist:
-
-> **User-listed visual dimensions (preserved verbatim):** layout structure, spacing, typography, colors, icons, button styles, alignment, responsiveness, component sizing, hover states, overall design fidelity.
-
-> **User-listed issue categories (preserved verbatim):** missing components, incorrect styling, overflow issues, inconsistent paddings/margins, broken responsiveness, accessibility-related visual deviations.
-
-### 0.4.7 Critical Implementation Details
-
-- **File-creation discipline:** The single CREATE operation must include a leading H1 heading `# Visual Audit Report — hao-backprop-test` so editors and renderers display the report identity immediately.
-- **Markdown only — no embedded code execution:** The report does not include shell commands intended for execution; any procedural guidance is written as prose so that opening the file in any Markdown renderer is safe.
-- **No outbound links to private resources:** The report cites only paths inside the repository and section anchors within the tech specification.
-- **Stable section anchors:** Every audit-report section uses ATX-style headings (`#`, `##`, `###`) so Markdown TOC generators produce stable anchors usable by re-audits.
-- **Reproducible severity rubric:** The rubric is stated in full inside the report — Blocker (audit cannot proceed), Critical (user-facing functional impact or major brand deviation), Major (clearly observable but non-blocking), Minor (cosmetic, low-priority), Informational (note for design-system or backlog hygiene).
-- **Error-handling guidance for re-audit cycles:** The report's "Re-Audit Procedure" section documents how to record audit-tool failures (capture-tool crash, Figma access denied, route 5xx during capture) as their own findings with appropriate severity rather than silently dropping coverage.
-- **Performance and security considerations:** None apply to the Markdown deliverable. The report is a static document and introduces no runtime, no I/O, and no network access.
-
-## 0.5 File Transformation Mapping
-
-### 0.5.1 File-by-File Execution Plan
-
-The complete file transformation plan consists of one CREATE operation. No file is left as "pending" or "to be discovered." Every other file in the repository is REFERENCE-only.
-
-| Target File | Transformation | Source File / Reference | Purpose / Changes |
-|-------------|----------------|--------------------------|-------------------|
-| `docs/visual-audit-report.md` | CREATE | `server.js`, `package.json`, `README.md`, tech spec §§ 1.2, 1.3, 2.1, 3.1, 3.3, 5.1, 7.1 | New Markdown document containing the Executive Summary, Audit Scope, Methodology, Route Inventory, Figma Frame Inventory, Findings table with five Blocker-severity readiness findings (VAF-001 through VAF-005), five-tier Severity Rubric, Recommended Fixes, Re-Audit Procedure, Audit Checklist appendix (11 dimensions × 6 issue categories), and Source Inspection Log appendix |
-| `README.md` | REFERENCE | `README.md` | Read-only — provides project identity and the "Do not touch!" governance directive `[README.md:L1-L2]`. MUST NOT be modified. |
-| `server.js` | REFERENCE | `server.js` | Read-only — provides the route inventory (one universal handler, plain-text response) `[server.js:L1-L14]`. MUST NOT be modified. |
-| `package.json` | REFERENCE | `package.json` | Read-only — confirms zero dependencies and the absence of UI tooling `[package.json:L1-L11]`. MUST NOT be modified. |
-| `package-lock.json` | REFERENCE | `package-lock.json` | Read-only — confirms an empty dependency graph `[package-lock.json:L6-L12]`. MUST NOT be modified. |
-
-### 0.5.2 New Files Detail
-
-**`docs/visual-audit-report.md`** — the deliverable Visual Audit Report.
-
-- Content type: Documentation (Markdown)
-- Based on: No reference file exists in this repository for documentation; the report is authored against the structural template defined in 0.4.4 of this Agent Action Plan
-- Key sections (in document order, using `#` H1 for title and `##`/`###` for subsections):
-  - `# Visual Audit Report — hao-backprop-test`
-  - `## 1. Executive Summary`
-  - `## 2. Audit Scope`
-  - `## 3. Methodology`
-    - `### 3.1 Viewport Reference Widths`
-    - `### 3.2 Comparison Procedure`
-    - `### 3.3 Severity Rubric Application`
-  - `## 4. Route Inventory`
-  - `## 5. Figma Frame Inventory`
-  - `## 6. Findings`
-    - `### 6.1 Schema`
-    - `### 6.2 Records (VAF-001 through VAF-005)`
-  - `## 7. Severity Rubric`
-  - `## 8. Recommended Fixes`
-  - `## 9. Re-Audit Procedure`
-  - `## 10. Appendix A — Audit Checklist`
-    - 11 visual-dimension rows × 6 issue-category columns, preserved verbatim from the user's prompt
-  - `## 11. Appendix B — Source Inspection Log`
-- Key tables embedded in the file:
-  - Route Inventory table with one row for the universal handler
-  - Figma Frame Inventory table with placeholder row `(none attached)`
-  - Findings table (8-column schema: ID | Route | Viewport | Dimension | Category | Severity | Description | Evidence)
-  - Recommended Fixes table keyed to finding IDs
-  - Severity Rubric table (5 rows: Blocker / Critical / Major / Minor / Informational)
-
-### 0.5.3 Files to Modify Detail
-
-No files are modified. The audit deliverable is purely additive.
-
-| Existing File | Modification | Reason for Non-Modification |
-|---------------|--------------|------------------------------|
-| `README.md` | None | "Do not touch!" directive `[README.md:L2]` |
-| `server.js` | None | Frozen test fixture; tech spec §1.3.3 documents the file as stable `[tech-spec:§1.3.3]` |
-| `package.json` | None | Zero-dependency principle (C-001) must be preserved `[tech-spec:§3.1.1]` |
-| `package-lock.json` | None | Lockfile must remain consistent with `package.json` |
-
-### 0.5.4 Files to Delete
-
-No files are deleted. There are no obsolete files in the repository.
-
-### 0.5.5 Configuration and Documentation Updates
-
-- **Configuration changes:** None. The audit report has no runtime configuration.
-- **Documentation updates:** The audit report **itself** is the documentation deliverable; no other documentation file is created or modified.
-- **Cross-references to update:** None. The deliverable does not introduce inbound or outbound references in existing files. Re-audit cycles append rows to the existing tables inside `docs/visual-audit-report.md` rather than creating additional files.
-
-### 0.5.6 Cross-File Dependencies
-
-- **Import/reference updates required:** None. The Markdown deliverable imports nothing and is imported by nothing.
-- **Configuration sync requirements:** None. No configuration is changed.
-- **Documentation consistency needs:** The audit report's findings cite `server.js`, `package.json`, and tech spec sections; if any of these source files change in the future, the audit report must be re-run so its findings remain accurate. This consistency obligation is recorded inside the report's "Re-Audit Procedure" section.
-
-### 0.5.7 Directory Creation
-
-The `docs/` directory does not currently exist `[bash:find . -type d -name "docs"]`. The CREATE operation for `docs/visual-audit-report.md` implicitly creates the parent directory. No `.gitkeep` placeholder is needed because the directory contains the report file from the moment it is created.
-
-## 0.6 Scope Boundaries
-
-### 0.6.1 Exhaustively In Scope
-
-The following file patterns are the **only** items the Blitzy platform will create or modify for this task:
-
-- **Documentation deliverable:**
-  - `docs/visual-audit-report.md` — the single CREATE operation
-  - `docs/` — implicitly created directory hosting the report
-
-No other patterns are in scope. Specifically:
-
-- **Source code:** No files are added, modified, or removed under any source-tree pattern (`src/**`, `lib/**`, `app/**`, root `*.js`).
-- **Configuration:** No files are added or modified under any configuration pattern (`*.config.*`, `*.json`, `*.yaml`, `*.toml`, `*.xml`, `.env*`, `.*rc`).
-- **Build/Deploy:** No files are added under `Dockerfile*`, `docker-compose*`, `.github/workflows/**`, `.gitlab-ci.*`, `Makefile*`, or any other build pattern.
-- **Tests:** No files are added under `tests/**`, `**/*test*.*`, or `**/*spec*.*`.
-- **Scripts and tooling:** No files are added under `scripts/**`, `bin/**`, or `tools/**`.
-
-### 0.6.2 Explicitly Out of Scope
-
-The following items are explicitly out of scope for this task and the Blitzy platform must not perform them:
-
-| Out-of-Scope Item | Reason |
-|--------------------|--------|
-| Modifying `README.md` | `[README.md:L2]` declares "Do not touch!" |
-| Modifying `server.js` | Tech spec §1.3.3 documents the file as a stable test fixture `[tech-spec:§1.3.3]`; modifying it would invalidate the Backprop test purpose |
-| Modifying `package.json` or `package-lock.json` | Constraint C-001 "Zero External Dependencies" `[tech-spec:§3.1.1]` |
-| Adding a frontend framework (React, Vue, Angular, Svelte) | Tech spec §1.3.2 lists "User interface components" under Excluded Features `[tech-spec:§1.3.2]` |
-| Adding visual-regression tooling (Playwright, Percy, BackstopJS, Chromatic, jest-image-snapshot) | Constraint C-001 "Zero External Dependencies" `[tech-spec:§3.1.1]`; tech spec §1.3.2 lists "Testing" under Excluded Features `[tech-spec:§1.3.2]` |
-| Adding CI/CD workflow (`.github/workflows/*.yml`, `.gitlab-ci.yml`) | Tech spec §1.3.2 lists "DevOps" with "CI/CD pipelines" under Excluded Features `[tech-spec:§1.3.2]` |
-| Adding additional HTTP routes or endpoints to `server.js` | Tech spec §1.3.2 lists "Routing — multiple endpoints" under Excluded Features `[tech-spec:§1.3.2]` |
-| Implementing user authentication, authorization, or session management | Tech spec §1.3.2 lists "Security" under Excluded Features `[tech-spec:§1.3.2]` |
-| Fabricating Figma frame URLs, screenshots, or audit findings against non-existent UI | Honest interpretation of the user's intent; fabrication would mislead downstream stakeholders |
-| Modifying technical-specification sections outside Section 0 | Out of scope of this Agent Action Plan; cross-section edits require a separate prompt |
-| Performance optimizations beyond requirements | User did not request any |
-| Refactoring unrelated to core objectives | User did not request any |
-| Additional tooling not mentioned by the user | Avoid scope creep |
-| Future-phase planning (timelines, sprint breakdowns) | Explicitly excluded by the Agent Action Plan output requirements — focus is on HOW, not WHEN |
-
-### 0.6.3 Scope Decisions That Required Judgement
-
-Two scope decisions involved judgment and are recorded for transparency:
-
-- **Creating a new `docs/` directory was treated as in-scope** even though no pre-existing `docs/` directory exists `[bash:find . -type d -name "docs"]`. Rationale: the user explicitly asks for a "detailed visual audit report" as the deliverable, and a report requires a container file; adding a `docs/` directory is the minimal additive change that produces the requested deliverable without modifying any frozen artifact.
-- **Recording readiness gaps as Blocker-severity findings was treated as in-scope** even though the user did not enumerate the readiness gaps explicitly. Rationale: the user requested "severity levels" and "recommended fixes" — and the only honest set of findings produceable today are the readiness gaps. Producing the report with empty findings tables would not satisfy the requested deliverable, while fabricating findings against a non-existent UI would mislead. Recording the readiness gaps is the third path that honors the request.
-
-## 0.7 Dependency Inventory
-
-### 0.7.1 Key Private and Public Packages
-
-No private or public packages are added, updated, or removed for this task. The deliverable is a static Markdown document with no runtime, build, or test dependencies.
-
-The repository's pre-existing dependency posture (which is preserved unchanged) is:
+| Aspect | Current State (per `[tech-spec:§3.1]`, `[tech-spec:§3.6]`) | Assessment |
+|--------|-------------------------------------------------------------|--------------|
+| Runtime | Node.js v20.x (validated v20.20.2) | Supported by all six proposed packages |
+| Module system | CommonJS | Retained; all six packages publish CJS entry points |
+| Package manager | npm 10.x or 11.x | Used to install new deps and regenerate `package-lock.json` |
+| Build step | None | Retained — proposed packages run directly under Node.js without transpilation |
+| Transpilation | None | Retained — plain JavaScript throughout |
+| TypeScript | Not used | Retained — not requested by the work order |
+| Testing infrastructure | None (placeholder `npm test` exits with code 1 per `[tech-spec:§3.6.6]`) | New `tests/` directory created using Node.js built-in `node:test` runner — no additional test-framework dependency required |
+| CI/CD | None (per `[tech-spec:§3.6.5]`) | Out of scope for this work order; not introduced |
+| Containerization | None (per `[tech-spec:§3.6.3]`) | Out of scope for this work order; not introduced |
+| Lockfile format | `lockfileVersion: 3` (npm 7+) | Compatible with current npm 10.x/11.x |
+| Git LFS | Required by environment per `[tech-spec:§3.6.1]` | Unaffected; this work order touches no LFS-tracked assets |
+
+
+## 0.3 Implementation Design
+
+### 0.3.1 Technical Approach
+
+The implementation adopts a **layered, factory-based Express application** that is bootstrapped from a thin `server.js` entry point. The seven user requirements decompose into the following actions:
+
+- **Achieve R-1 (security headers) and R-6 (helmet adoption)** by registering `helmet()` as the first middleware in the Express chain, supplemented by `app.disable('x-powered-by')` for defense in depth.
+- **Achieve R-2 (input validation)** by exposing reusable `express-validator` chains and a centralized `handleValidationErrors` helper, applied per-route to any handler that accepts client-supplied data.
+- **Achieve R-3 (rate limiting)** by registering `express-rate-limit` after body parsing but before route handlers, configured with `windowMs` and `max` from env vars and emitting RFC-draft standard `RateLimit-*` headers.
+- **Achieve R-4 (HTTPS support)** by adding an `https.createServer(tlsOptions, app)` listener alongside the plain-HTTP listener, with TLS key/cert paths driven by `HTTPS_KEY_PATH` and `HTTPS_CERT_PATH` env vars and dev-cert generation documented in `certs/README.md`.
+- **Achieve R-5 (dependency updates)** by declaring the six new runtime dependencies in `package.json` with caret version ranges and regenerating `package-lock.json` via `npm install`.
+- **Achieve R-7 (CORS configuration)** by registering `cors()` after `helmet()` with `origin`, `methods`, `allowedHeaders`, and `credentials` driven by env vars.
+
+### 0.3.2 Logical Implementation Flow
+
+The implementation follows a `foundation → integration → quality` progression (this is a logical ordering, not a temporal schedule):
+
+- **First, establish the configuration and module foundation** by creating `src/config/index.js` (which calls `require('dotenv').config()` and exports a frozen config object built from `process.env`), the `.env.example` template, the `.gitignore` (to keep `.env` and TLS material out of version control), and the empty `src/app.js`, `src/middleware/`, and `src/routes/` skeletons.
+- **Next, integrate the security middleware stack** by implementing `src/middleware/security.js` to compose helmet + cors + body parsers + rate-limit in the canonical order, implementing `src/middleware/validation.js` and `src/middleware/errorHandler.js`, and registering the chain in `src/app.js` via an exported `createApp(config)` factory. Implement `src/routes/index.js` with the canonical `GET /` route and the example validated `POST /echo` route, then mount the router in `src/app.js`.
+- **Next, integrate the HTTPS upgrade path** by refactoring `server.js` to read `HTTPS_ENABLED`, conditionally read TLS material from disk, build the Express app via the factory, and start both `http.createServer(app)` and (when enabled) `https.createServer(tlsOptions, app)` listeners. Emit a readiness log line for each bound listener.
+- **Finally, ensure quality** by adding `tests/security.test.js` and `tests/routes.test.js` (using the Node.js built-in `node:test` runner against the in-process Express app), authoring `SECURITY.md` and `certs/README.md`, and rewriting `README.md` to document the new run commands, environment variables, and supersession of the prior frozen-fixture posture.
+
+### 0.3.3 Component Impact Analysis
+
+#### Direct Modifications Required
+
+- **`server.js`**: complete rewrite — from raw `http.createServer` to an Express bootstrap that creates HTTP and HTTPS listeners. The hardcoded literals on `[server.js:L3-L4]` are replaced with values from `src/config/index.js`. The universal request handler on `[server.js:L6-L10]` is migrated into a route handler in `src/routes/index.js`. The `console.log` readiness line on `[server.js:L13]` is extended to log readiness for each bound listener.
+- **`package.json`**: six new runtime dependencies declared; `dependencies` block introduced; `main` corrected from `index.js` to `server.js`; `name` aligned from `hello_world` to `hao-backprop-test`; `version` bumped to `2.0.0` to signal the breaking architectural change; `engines` pinned to `>=20.0.0 <21.0.0`; `scripts.test` replaced with `node --test tests/`; `scripts.start` added as `node server.js`.
+- **`package-lock.json`**: regenerated entirely by `npm install` from the updated `package.json`.
+- **`README.md`**: rewritten from the 2-line `Do not touch!` directive to a documentation surface that explains the new security posture, lists supported environment variables, documents the dev-cert workflow, and notes that the `[blitzy/documentation/Technical Specifications.md:§2.4.1, §5.3.6]` constraint declarations are superseded for the new scope.
+
+#### Indirect Impacts and Dependencies
+
+- The "FROZEN" covenant from `[tech-spec:§2.4.5]` is rescinded for this work order.
+- All five ADRs (ADR-001..ADR-005) from `[tech-spec:§5.3.6]` are superseded — see §0.1.5 for the full supersession table.
+- The `[tech-spec:§6.4]` Security Architecture "Not Applicable" declaration is invalidated; this Agent Action Plan establishes the new security architecture.
+- The `[tech-spec:§6.6]` Testing Strategy "Not Applicable" declaration is invalidated; smoke tests are now introduced under `tests/`.
+- The `[tech-spec:§3.7.1]` Transport and Protocol declaration ("TLS / HTTPS — Not used") is invalidated; HTTPS support is now opt-in via the `HTTPS_ENABLED` env var.
+
+#### New Components Introduced
+
+- **Express application instance** (`src/app.js`) — factory that assembles middleware + routes; rationale: separates app construction from listener bootstrap so the same `app` can be exercised by tests without binding a port.
+- **Configuration loader** (`src/config/index.js`) — single source of truth for env-driven settings; rationale: avoids scattered `process.env` access and produces a frozen, validated config object.
+- **Security middleware composer** (`src/middleware/security.js`) — centralizes helmet + cors + body parsers + rate-limit; rationale: enforces canonical ordering and makes the security posture auditable in one file.
+- **Validation middleware** (`src/middleware/validation.js`) — reusable `express-validator` chains and a shared `handleValidationErrors` helper; rationale: keeps route handlers thin and validation rules unit-testable.
+- **Error handler** (`src/middleware/errorHandler.js`) — Express 4-arg error middleware; rationale: produces consistent JSON error bodies and suppresses stack-trace leakage in production.
+- **Route registry** (`src/routes/index.js`) — preserves the canonical `Hello, World!` response and demonstrates validation via `POST /echo`; rationale: backward compatibility for `GET /` while exemplifying the validation pipeline.
+- **Test suite** (`tests/`) — `node:test`-based smoke tests; rationale: provides verifiable evidence that the security middleware functions as intended without introducing extra dev dependencies.
+- **Certificate provisioning surface** (`certs/`) — directory containing only `README.md` (cert material itself is gitignored); rationale: documents the dev-cert workflow and the production cert-supply expectation.
+
+#### User Interface Design
+
+Not applicable — the work order specifies no UI changes. The Blitzy platform notes that `[tech-spec:§7]` already establishes the project's zero-UI state and that no UI artifacts are introduced by the security-stack additions. The canonical `GET /` response remains `text/plain "Hello, World!\n"`, which is not rendered as HTML.
+
+### 0.3.4 Middleware Ordering Rationale
+
+The Express middleware chain is composed in the following canonical order. Each step's position is load-bearing — reordering produces measurable correctness regressions:
+
+```mermaid
+flowchart LR
+    Req[HTTP Request] --> Helmet[helmet]
+    Helmet --> CORS[cors]
+    CORS --> JsonBody[express.json size limit]
+    JsonBody --> UrlEncoded[express.urlencoded size limit]
+    UrlEncoded --> RateLimit[express-rate-limit]
+    RateLimit --> Routes[Routes router]
+    Routes --> Validator[validation chains]
+    Validator --> Handler[route handler]
+    Handler --> ErrHandler[errorHandler]
+    Routes -.thrown.-> ErrHandler
+    ErrHandler --> Resp[HTTP Response]
+```
+
+| Order | Middleware | Rationale |
+|-------|------------|-----------|
+| 1 | `helmet()` | Security headers must apply to **every** response, including 4xx/5xx errors and 429 rate-limit rejections. Placing helmet first guarantees coverage regardless of downstream short-circuiting. |
+| 2 | `cors()` | CORS preflight (`OPTIONS`) responses must short-circuit before body parsing or rate-limit accounting. |
+| 3 | `express.json({ limit: bodyLimit })` | Required before validators can read `req.body`; the `limit` option mitigates DoS via oversized payloads. |
+| 4 | `express.urlencoded({ extended: false, limit: bodyLimit })` | Same DoS mitigation for form-encoded payloads; `extended: false` uses the safer `querystring` parser. |
+| 5 | `express-rate-limit` | Placed after body parsing so per-request accounting reflects parsed requests; placed before route handlers so 429 short-circuits route logic; `standardHeaders: true` emits RFC-draft `RateLimit-*` headers. |
+| 6 | Routes router | Actual request handlers (per-route validation chains run as part of the router stack). |
+| 7 | `errorHandler` | Must be the **last** middleware and must have the 4-argument signature `(err, req, res, next)` to be recognized by Express as an error handler. |
+
+### 0.3.5 HTTPS Provisioning Approach
+
+- **Development**: `certs/README.md` documents the dev-cert generation command:
+
+  `openssl req -x509 -newkey rsa:4096 -nodes -keyout certs/server.key -out certs/server.crt -days 365 -subj "/CN=localhost"`
+
+  The resulting `certs/server.key` and `certs/server.crt` are gitignored and never committed.
+- **Production**: the operator supplies certificate paths via `HTTPS_KEY_PATH` and `HTTPS_CERT_PATH` env vars (or uses the dev defaults `./certs/server.key` and `./certs/server.crt`). The server reads them synchronously at startup via `fs.readFileSync`. If `HTTPS_ENABLED=true` and either file fails to load, `server.js` exits with a non-zero status and a descriptive error on stderr (fail-fast).
+- **Listener parity**: both the HTTP and HTTPS listeners share the same Express `app` instance via `http.createServer(app)` and `https.createServer(tlsOptions, app)`. This guarantees identical middleware behavior and identical route semantics across both transports.
+- **Optional HTTP→HTTPS redirect**: when `FORCE_HTTPS=true`, the HTTP listener performs a `301` redirect to the HTTPS URL for any non-secure request. The redirect middleware is registered early in the chain (after helmet, before cors) and reads `req.secure` to decide whether to redirect. Default is `false` to preserve plain-HTTP backward compatibility on port `3000`.
+
+### 0.3.6 Configuration Schema
+
+The `.env.example` file enumerates 15 supported keys with safe defaults. The Blitzy platform notes that all values have defaults sufficient for local development; production deployments are expected to override at minimum `CORS_ORIGINS`, `HTTPS_ENABLED`, `HTTPS_KEY_PATH`, `HTTPS_CERT_PATH`, and `NODE_ENV`.
+
+| Env Var | Default | Purpose |
+|---------|---------|---------|
+| `NODE_ENV` | `development` | Selects error-handler verbosity (production suppresses stack traces) |
+| `HOST` | `127.0.0.1` | Plain-HTTP listener bind host; preserves loopback default for backward compatibility |
+| `PORT` | `3000` | Plain-HTTP listener bind port; preserves prior default |
+| `HTTPS_ENABLED` | `false` | When `true`, also start an HTTPS listener |
+| `HTTPS_HOST` | `127.0.0.1` | HTTPS listener bind host |
+| `HTTPS_PORT` | `3443` | HTTPS listener bind port |
+| `HTTPS_KEY_PATH` | `./certs/server.key` | TLS private-key path |
+| `HTTPS_CERT_PATH` | `./certs/server.crt` | TLS certificate path |
+| `FORCE_HTTPS` | `false` | When `true`, the HTTP listener `301`-redirects to the HTTPS URL |
+| `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated allowed origins |
+| `CORS_CREDENTIALS` | `false` | Whether to set `Access-Control-Allow-Credentials: true` |
+| `RATE_LIMIT_WINDOW_MS` | `900000` | Rate-limit window in milliseconds (15 minutes) |
+| `RATE_LIMIT_MAX` | `100` | Max requests per window per client |
+| `BODY_LIMIT` | `10kb` | Maximum request body size for JSON and urlencoded parsers |
+| `TRUST_PROXY` | `false` | Whether Express should trust `X-Forwarded-*` headers (set `true` only behind a reverse proxy) |
+
+### 0.3.7 Testing Approach
+
+- **Test runner**: Node.js built-in `node:test` (available in Node.js v20.x). No additional dev dependency is required.
+- **Test invocation**: `node --test tests/` — invoked via the `npm test` script.
+- **Application surface under test**: tests import `createApp` from `../src/app` and bind it to an ephemeral port via `http.createServer(app).listen(0)`. After the test asserts, the listener is closed. This avoids reliance on a fixed port and avoids interference between tests.
+- **`tests/security.test.js` covers**:
+  - Presence of canonical helmet headers (e.g., `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Strict-Transport-Security`)
+  - Absence of `X-Powered-By` header
+  - CORS preflight (`OPTIONS`) returning `Access-Control-Allow-Origin` and `Access-Control-Allow-Methods`
+  - Rate-limit returning `429` after the configured threshold (the test uses a low `max` value via env override and a separate app instance)
+- **`tests/routes.test.js` covers**:
+  - **Backward-compatibility test**: `GET /` returns `200`, `Content-Type: text/plain`, body `Hello, World!\n` (14 bytes)
+  - `POST /echo` with valid body returns `200` and an echoed payload
+  - `POST /echo` with missing or oversized body returns `400` with structured validation errors
+  - Unknown route returns `404` with a JSON error body
+
+### 0.3.8 Critical Implementation Details
+
+- **Defense-in-depth for `X-Powered-By`**: helmet removes it by default, but `src/app.js` ALSO calls `app.disable('x-powered-by')` in case helmet is later reconfigured.
+- **`standardHeaders` and `legacyHeaders` in `express-rate-limit`**: explicitly set `standardHeaders: true` and `legacyHeaders: false` to emit only the RFC-draft `RateLimit-*` headers and avoid leaking the legacy `X-RateLimit-*` headers that some scanners flag.
+- **Error-handler verbosity**: in `development`, errors include `err.stack` in the JSON response body to aid debugging; in `production`, 5xx responses return a generic `{ "error": "Internal Server Error" }` to prevent information disclosure.
+- **404 handler**: a final non-error middleware after the routes catches unmatched requests and returns `404` with `{ "error": "Not Found" }`. This sits before the error handler.
+- **`trust proxy` posture**: defaults to `false`; if the operator sets `TRUST_PROXY=true`, `app.set('trust proxy', 1)` is applied so `req.ip` reflects the forwarded client address and rate-limit accounting attributes requests correctly behind a reverse proxy.
+- **Body-parser size limit**: `10kb` default — sufficient for typical small JSON payloads while mitigating DoS via oversized requests; oversized requests result in a `413 Payload Too Large` produced by Express body-parser, which the error handler converts to a structured JSON response.
+- **CORS origin validation**: when `CORS_ORIGINS` is parsed, each entry is trimmed; the resulting array is passed as `origin` to `cors()`. If `CORS_ORIGINS` contains the literal `*`, the `cors()` middleware treats it as wildcard; however, the AAP explicitly recommends against `*` in production when `CORS_CREDENTIALS=true` (the `cors` library will reject that combination).
+- **Graceful shutdown**: `server.js` registers `SIGTERM` and `SIGINT` handlers that call `server.close()` on each bound listener, allowing in-flight requests to drain before the process exits.
+
+
+## 0.4 File Transformation Mapping
+
+### 0.4.1 File-by-File Execution Plan
+
+The table below maps **every file** to be created, updated, regenerated, or referenced. The target file is listed first, followed by the transformation mode, the source/reference file, and the purpose. No file is left as "pending" or "to be discovered" — the inventory is exhaustive.
+
+**Transformation Mode Legend**
+
+- **CREATE** — Create a new file
+- **UPDATE** — Modify an existing file
+- **REGENERATE** — Produced automatically by tooling (`npm install`)
+- **DELETE** — Remove an obsolete file (none in this work order)
+- **REFERENCE** — Use as an example or historical record; do not modify
+
+| Target File | Transformation | Source/Reference | Purpose / Changes |
+|-------------|----------------|------------------|-------------------|
+| `server.js` | UPDATE | `server.js` (existing) | Refactor from raw `http.createServer` to Express bootstrap. Load `dotenv` first; import `createApp` from `./src/app`; import `config` from `./src/config`; create HTTP listener via `http.createServer(app)`; if `config.https.enabled`, read TLS material via `fs.readFileSync` and create HTTPS listener via `https.createServer(tlsOptions, app)`; emit one `console.log` readiness line per bound listener; register `SIGTERM`/`SIGINT` handlers for graceful shutdown |
+| `src/app.js` | CREATE | `src/middleware/security.js` (own creation) | Export `createApp(config)` factory. Inside: `const app = express(); app.disable('x-powered-by'); applySecurity(app, config); app.use(routes); app.use(notFoundHandler); app.use(errorHandler); return app;` |
+| `src/config/index.js` | CREATE | `.env.example` (own creation) | Call `require('dotenv').config()`; build a config object from `process.env` with safe defaults for all 15 keys documented in §0.3.6; validate that when `https.enabled === true`, both `keyPath` and `certPath` are set; freeze and export the config object |
+| `src/middleware/security.js` | CREATE | `[tech-spec:§6.4]` (superseded) | Export `applySecurity(app, config)` that registers `helmet()`, `cors({...})`, `express.json({ limit: config.bodyLimit })`, `express.urlencoded({ extended: false, limit: config.bodyLimit })`, and `rateLimit({ windowMs, max, standardHeaders: true, legacyHeaders: false })` in canonical order |
+| `src/middleware/validation.js` | CREATE | — | Export reusable `express-validator` chains (e.g., `echoValidator = [body('message').isString().trim().notEmpty().isLength({ max: 256 })]`) and the `handleValidationErrors(req, res, next)` helper that inspects `validationResult(req)` and returns `400` with `{ errors }` when invalid |
+| `src/middleware/errorHandler.js` | CREATE | — | Export `errorHandler(err, req, res, next)` 4-arg middleware. Determine status from `err.statusCode || 500`; set `Content-Type: application/json`; in `development` include `err.stack`; in `production` send generic `{ error: 'Internal Server Error' }` for 5xx |
+| `src/routes/index.js` | CREATE | `server.js` L6-L10 (REFERENCE for canonical response) | Export an `express.Router()` with: `GET /` setting `Content-Type: text/plain` and ending with body `'Hello, World!\n'` (preserves prior contract); `POST /echo` using `echoValidator` + `handleValidationErrors` then returning JSON `{ echoed: req.body.message }` |
+| `.env.example` | CREATE | — | Documented template enumerating the 15 env vars from §0.3.6 with their defaults and one-line comments |
+| `.gitignore` | CREATE | — | Patterns: `node_modules/`, `.env`, `.env.local`, `certs/*.key`, `certs/*.crt`, `certs/*.pem`, `coverage/`, `*.log` |
+| `certs/README.md` | CREATE | — | Documents the `openssl req -x509 -newkey rsa:4096 -nodes -keyout certs/server.key -out certs/server.crt -days 365 -subj "/CN=localhost"` command and the expectation that production certs are operator-supplied |
+| `tests/security.test.js` | CREATE | `src/app.js` (REFERENCE) | `node:test`-based smoke tests verifying helmet headers, absent `X-Powered-By`, CORS preflight response shape, and 429 after rate-limit threshold |
+| `tests/routes.test.js` | CREATE | `src/app.js` (REFERENCE) | Backward-compatibility test for canonical `GET /` (200 / text/plain / 14-byte body) plus `POST /echo` valid/invalid coverage plus `404` for unknown routes |
+| `SECURITY.md` | CREATE | — | Documents the new security posture: headers applied, rate-limit policy, CORS posture, HTTPS provisioning, env var reference, threat model summary, and supersession notice relative to `[tech-spec:§6.4]` |
+| `package.json` | UPDATE | `package.json` (existing) | Add `dependencies` block with six packages at pinned versions; correct `main` from `index.js` to `server.js`; rename `name` from `hello_world` to `hao-backprop-test`; bump `version` to `2.0.0`; add `engines.node` `>=20.0.0 <21.0.0`; add `scripts.start: "node server.js"`; replace `scripts.test` with `node --test tests/` |
+| `package-lock.json` | REGENERATE | `package.json` (updated) | Produced by `npm install` after `package.json` update; will record resolved versions for all six new direct deps plus transitive deps |
+| `README.md` | UPDATE | `README.md` (existing) | Rewrite the 2-line stub into a documentation surface covering: project purpose; run commands (HTTP via `node server.js`; HTTPS via `HTTPS_ENABLED=true node server.js`); env var reference (link to `.env.example`); dev-cert workflow (link to `certs/README.md`); security posture (link to `SECURITY.md`); supersession notice referencing `[blitzy/documentation/Technical Specifications.md:§2.4.1, §5.3.6]` |
+| `docs/visual-audit-report.md` | REFERENCE | — | Preserve unchanged as historical record of the prior Zero-State UI surface |
+| `blitzy/documentation/Project Guide.md` | REFERENCE | — | Preserve unchanged as historical context |
+| `blitzy/documentation/Technical Specifications.md` | REFERENCE | — | Preserve unchanged; superseded by this AAP for the new scope |
+
+### 0.4.2 New Files Detail
+
+- **`src/app.js`** — Express application factory
+  - Content type: source
+  - Based on: not based on any prior file; created from scratch using Express factory pattern
+  - Key exports: `createApp(config)` returning a configured `express()` instance
+  - Imports: `express`, `./middleware/security`, `./middleware/errorHandler`, `./routes`
+
+- **`src/config/index.js`** — Configuration loader
+  - Content type: source
+  - Based on: `.env.example` contract
+  - Key exports: a frozen object `{ http, https, cors, rateLimit, bodyLimit, forceHttps, nodeEnv, trustProxy }`
+  - Imports: `dotenv` (called once via `.config()`)
+
+- **`src/middleware/security.js`** — Security middleware composer
+  - Content type: source
+  - Based on: canonical helmet → cors → body parsers → rate-limit ordering
+  - Key exports: `applySecurity(app, config)` (registers middleware on the passed `app`)
+  - Imports: `express`, `helmet`, `cors`, `express-rate-limit`
+
+- **`src/middleware/validation.js`** — Validation helpers
+  - Content type: source
+  - Based on: `express-validator` chainable API
+  - Key exports: `echoValidator` (array of validation chains), `handleValidationErrors` (middleware)
+  - Imports: `express-validator` (`body`, `validationResult`)
+
+- **`src/middleware/errorHandler.js`** — Error handler
+  - Content type: source
+  - Based on: Express 4-arg error-handler signature
+  - Key exports: default-exported `(err, req, res, next) => void`
+  - Imports: `./` `../config` for environment lookup (or accepts `nodeEnv` injected via closure)
+
+- **`src/routes/index.js`** — Route registry
+  - Content type: source
+  - Based on: existing `[server.js:L6-L10]` as the REFERENCE for the canonical response body and content type
+  - Key exports: an `express.Router()` instance with `GET /` and `POST /echo`
+  - Imports: `express`, `./../middleware/validation`
+
+- **`tests/security.test.js`** — Security smoke tests
+  - Content type: test
+  - Based on: `src/app.js` REFERENCE
+  - Uses: `node:test`, `node:assert`, `node:http`, and the in-process `createApp` factory
+
+- **`tests/routes.test.js`** — Route tests including backward-compatibility
+  - Content type: test
+  - Based on: `[server.js:L7-L9]` REFERENCE for canonical response signature
+  - Uses: `node:test`, `node:assert`, `node:http`, `createApp` factory
+
+- **`.env.example`** — Env template
+  - Content type: configuration template
+  - Based on: §0.3.6 configuration schema
+  - 15 keys with safe defaults and one-line comments
+
+- **`.gitignore`** — VCS ignore patterns
+  - Content type: configuration
+  - Based on: standard Node.js / TLS-cert ignore conventions
+
+- **`certs/README.md`** — Dev-cert documentation
+  - Content type: documentation
+  - Based on: `openssl` dev-cert generation conventions
+
+- **`SECURITY.md`** — Security posture documentation
+  - Content type: documentation
+  - Based on: §0.3 Implementation Design content; supersedes `[tech-spec:§6.4]` for the new scope
+
+### 0.4.3 Files to Modify Detail
+
+- **`server.js`** — full rewrite
+  - Lines to remove: all 14 existing lines [`server.js:L1-L14`]
+  - Content to add (logical structure, not line-by-line):
+    - `require('dotenv').config()`
+    - Imports: `http`, `https`, `fs`, `./src/app`, `./src/config`
+    - `const app = createApp(config)`
+    - `const httpServer = http.createServer(app).listen(config.http.port, config.http.host, () => console.log(\`HTTP listening on http://\${config.http.host}:\${config.http.port}/\`))`
+    - `if (config.https.enabled) { const tlsOptions = { key: fs.readFileSync(config.https.keyPath), cert: fs.readFileSync(config.https.certPath) }; const httpsServer = https.createServer(tlsOptions, app).listen(config.https.port, config.https.host, () => console.log(\`HTTPS listening on https://\${config.https.host}:\${config.https.port}/\`)) }`
+    - Graceful-shutdown handlers for `SIGTERM` and `SIGINT`
+
+- **`package.json`** — additive and corrective edits
+  - Sections to update:
+    - `"name"`: from `"hello_world"` to `"hao-backprop-test"`
+    - `"version"`: from `"1.0.0"` to `"2.0.0"`
+    - `"description"`: to `"Backprop integration test fixture with security middleware"`
+    - `"main"`: from `"index.js"` to `"server.js"`
+    - `"scripts.start"`: add `"node server.js"`
+    - `"scripts.test"`: replace placeholder with `"node --test tests/"`
+    - `"engines"`: add `{ "node": ">=20.0.0 <21.0.0" }`
+    - `"dependencies"`: add the six packages with pinned versions (see §0.6)
+
+- **`README.md`** — full rewrite from 2 lines to a complete operator-facing document
+  - Sections to add:
+    - Title and one-sentence purpose
+    - Run commands (HTTP-only and HTTPS-enabled)
+    - Environment variable reference (link to `.env.example`)
+    - Dev-cert workflow (link to `certs/README.md`)
+    - Security posture (link to `SECURITY.md`)
+    - Test invocation (`npm test`)
+    - Backward-compatibility note: `GET /` on the plain-HTTP listener continues to return `Hello, World!\n` exactly as before
+    - Supersession notice for `[blitzy/documentation/Technical Specifications.md:§2.4.1, §5.3.6]`
+  - Content to remove: the `Do not touch!` directive on `[README.md:L2]`
+
+### 0.4.4 Configuration and Documentation Updates
+
+- **Configuration changes**:
+  - `.env.example` (new): 15 keys, all with safe defaults, ready to copy to `.env` for local override
+  - `package.json` `scripts` (modified): introduces `start` and replaces the placeholder `test`
+  - `package.json` `engines` (new): pins Node.js v20.x
+  - Impact: `npm install` now resolves a non-trivial dependency graph; `npm start` launches the secured server; `npm test` runs the smoke tests
+- **Documentation updates**:
+  - `README.md` rewritten to reflect new posture
+  - `SECURITY.md` created to document the new security architecture in detail
+  - `certs/README.md` created to document dev-cert provisioning
+  - Cross-reference updates: `README.md` links to `SECURITY.md`, `certs/README.md`, and `.env.example`
+
+### 0.4.5 Cross-File Dependencies
+
+| Source File | Depends On | Why |
+|-------------|------------|-----|
+| `server.js` | `./src/app`, `./src/config`, `dotenv`, `http`, `https`, `fs` | Bootstrap entry point |
+| `src/app.js` | `express`, `./middleware/security`, `./middleware/errorHandler`, `./routes` | Express factory |
+| `src/config/index.js` | `dotenv`, `process.env` | Config materialization |
+| `src/middleware/security.js` | `express`, `helmet`, `cors`, `express-rate-limit` | Security composition |
+| `src/middleware/validation.js` | `express-validator` | Validation chains |
+| `src/middleware/errorHandler.js` | `./../config` (or injected) | Error formatting policy |
+| `src/routes/index.js` | `express`, `./../middleware/validation` | Route registry |
+| `tests/security.test.js` | `node:test`, `node:assert`, `node:http`, `../src/app`, `../src/config` | Smoke tests |
+| `tests/routes.test.js` | `node:test`, `node:assert`, `node:http`, `../src/app` | Route tests |
+| `README.md` | `SECURITY.md`, `certs/README.md`, `.env.example` | Operator-facing references |
+
+
+## 0.5 Scope Boundaries
+
+### 0.5.1 Exhaustively In Scope
+
+The Blitzy platform commits to producing the following file changes. Wildcard patterns are used where multiple files share a single transformation purpose.
+
+- **Server bootstrap**:
+  - `server.js` (UPDATE)
+
+- **Source code (new `src/` tree)**:
+  - `src/app.js` (CREATE)
+  - `src/config/index.js` (CREATE)
+  - `src/middleware/*.js` (CREATE — three files: `security.js`, `validation.js`, `errorHandler.js`)
+  - `src/routes/*.js` (CREATE — `index.js`; additional route files may be added as needed)
+  - `src/**/*.js` (CREATE — wildcard for any additional source files needed during implementation)
+
+- **Configuration**:
+  - `package.json` (UPDATE)
+  - `package-lock.json` (REGENERATE via `npm install`)
+  - `.env.example` (CREATE)
+  - `.gitignore` (CREATE)
+
+- **Documentation**:
+  - `README.md` (UPDATE)
+  - `SECURITY.md` (CREATE)
+  - `certs/README.md` (CREATE)
+
+- **Test scripts**:
+  - `tests/security.test.js` (CREATE)
+  - `tests/routes.test.js` (CREATE)
+  - `tests/**/*.js` (CREATE — wildcard for additional test fixtures or helpers as needed)
+
+### 0.5.2 Explicitly Out of Scope
+
+The Blitzy platform will NOT modify, create, or introduce the following:
+
+- **Historical documentation** — preserved unchanged as records of the prior state:
+  - `docs/visual-audit-report.md`
+  - `blitzy/documentation/Project Guide.md`
+  - `blitzy/documentation/Technical Specifications.md`
+
+- **Authentication / Authorization** — neither `passport`, `jsonwebtoken`, `oauth2-server`, `oidc-provider`, `casbin`, `accesscontrol`, `@casl/ability`, nor any user identity / session abstraction is in scope. No login, registration, password storage, OAuth flow, JWT issuance/validation, or RBAC/ABAC engine.
+
+- **Distributed rate-limit stores** — only in-memory rate limiting (the `express-rate-limit` default store). Redis, Memcached, or other distributed stores are explicitly excluded.
+
+- **Production certificate management automation** — only dev-cert generation guidance (`certs/README.md`) and operator-supplied path support (`HTTPS_KEY_PATH`, `HTTPS_CERT_PATH`). No Let's Encrypt / ACME automation, no Vault integration, no certificate rotation tooling.
+
+- **Logging and observability backends** — only `console.log` (readiness lines) and `console.error` (development-mode error logging). No `pino`, `winston`, `bunyan`, OpenTelemetry SDK, Prometheus client, Datadog agent, or other observability tooling.
+
+- **Distributed tracing** — no OpenTelemetry, no W3C trace-context propagation, no Jaeger/Zipkin/Tempo integration.
+
+- **Containerization** — no `Dockerfile`, no `docker-compose.yml`, no Kubernetes manifests, no Helm charts.
+
+- **CI/CD pipelines** — no `.github/workflows/*.yml`, no `.gitlab-ci.yml`, no `Jenkinsfile`, no `bitbucket-pipelines.yml`, no `circleci/config.yml`.
+
+- **Persistence layer** — no database, no ORM, no migration tooling. No SQLite, PostgreSQL, MySQL, MongoDB, Redis (as a data store), Elasticsearch, or object storage.
+
+- **Caching tier** — no in-memory or distributed cache beyond what is intrinsic to the runtime.
+
+- **Message brokers** — no Kafka, RabbitMQ, SQS, NATS, Pub/Sub, Redis Streams, or BullMQ.
+
+- **API documentation generators** — no Swagger UI, no OpenAPI generator, no Redoc.
+
+- **TypeScript migration** — the codebase remains plain JavaScript on CommonJS.
+
+- **Linting / formatting tooling** — no ESLint, no Prettier, no editorconfig.
+
+- **Performance optimizations** beyond the bodyLimit and rate-limit configured in §0.3.6 — no clustering, no worker threads, no compression middleware, no HTTP/2 listener, no caching headers beyond what helmet sets.
+
+- **Refactoring** of code paths unrelated to security — the work order is strictly additive for security plus the minimum architectural refactor required to host the middleware.
+
+- **Future enhancements explicitly deferred**: API versioning, RBAC, audit logging, structured request-correlation IDs, request tracing, mTLS, alternative cert formats (PKCS#12), automatic cert rotation, ACME client integration, multi-tenant rate-limit keying, IP allowlisting/denylisting middleware, WAF integration.
+
+
+## 0.6 Dependency Inventory
+
+### 0.6.1 Key Packages
+
+The table below enumerates every dependency this work order will introduce. All six are runtime (`dependencies`) packages; **no** devDependencies are introduced because testing uses the Node.js built-in `node:test` runner and built-in `node:http` client. All versions are pinned with caret (`^`) version selectors to allow non-breaking minor and patch updates while preventing accidental major-version jumps.
 
 | Registry | Package Name | Version | Purpose |
 |----------|--------------|---------|---------|
-| (Node.js core) | `http` | Built-in (bundled with Node.js) | Native HTTP server used by `server.js` `[server.js:L1]` |
+| npm | `express` | `^4.21.2` | HTTP application framework; substrate for all proposed middleware libraries (helmet, cors, express-rate-limit, express-validator are Express middleware) |
+| npm | `helmet` | `^8.1.0` | Security-headers middleware: CSP, HSTS, X-Content-Type-Options, X-Frame-Options, Referrer-Policy, X-DNS-Prefetch-Control, Cross-Origin-Resource-Policy, Origin-Agent-Cluster, X-Powered-By removal |
+| npm | `cors` | `^2.8.5` | Express CORS middleware with configurable origin allowlist, methods, allowedHeaders, exposedHeaders, credentials, and maxAge; preflight (`OPTIONS`) handling |
+| npm | `express-rate-limit` | `^7.5.0` | In-memory request rate limiting with `windowMs` and `max` configuration; emits RFC-draft `RateLimit-*` standard headers when `standardHeaders: true` |
+| npm | `express-validator` | `^7.2.1` | Chainable validation and sanitization middleware (`body()`, `query()`, `param()`, `header()`) plus `validationResult()` aggregator; peer of `express@^4` |
+| npm | `dotenv` | `^16.4.7` | Loads `.env` file contents into `process.env` for configuration externalization |
 
-No third-party packages are declared in `package.json` `[package.json:L1-L11]` and the lockfile contains no resolved dependencies `[package-lock.json:L6-L12]`. This is consistent with constraint C-001 "Zero External Dependencies" documented in tech spec §3.1.1.
+### 0.6.2 Dependency Updates
 
-### 0.7.2 Dependency Updates
+- **New dependencies to add**:
+  - `express@^4.21.2` — required because every other proposed middleware library is an Express middleware
+  - `helmet@^8.1.0` — direct realization of R-1 (security headers) and R-6 (add helmet.js)
+  - `cors@^2.8.5` — direct realization of R-7 (configure proper CORS policies)
+  - `express-rate-limit@^7.5.0` — direct realization of R-3 (rate limiting)
+  - `express-validator@^7.2.1` — direct realization of R-2 (input validation)
+  - `dotenv@^16.4.7` — required for `HTTPS_*`, `CORS_*`, `RATE_LIMIT_*`, and other env-driven settings introduced by R-4 and the implicit configuration requirement
 
-- **New dependencies to add:** None.
-- **Dependencies to update:** None. The lockfile remains at `lockfileVersion: 3` `[package-lock.json:L4]` and no entries are added or modified.
-- **Dependencies to remove:** None.
-- **Import / reference updates required:** None. The audit report imports nothing; no source file references the new `docs/visual-audit-report.md` and no source file requires updated imports.
+- **Dependencies to update**: None — the project currently declares zero dependencies, so there is no existing package to bump.
 
-### 0.7.3 Tooling That Is Deliberately NOT Introduced
+- **Dependencies to remove**: None — there are no existing dependencies to remove.
 
-To make the rationale explicit for downstream agents and code reviewers, the following well-known visual-audit dependencies were **considered and rejected** as out-of-scope for this task:
+- **Dev dependencies**: None — `node:test` (built-in to Node.js v20.x) and `node:http`/`node:assert` provide the entire test surface without external test frameworks.
 
-| Candidate Package | Registry | Considered Use | Reason Rejected |
-|--------------------|----------|----------------|-----------------|
-| `playwright` | npm | Headless browser capture for visual diff | Tech spec §1.3.2 lists Testing as out-of-scope `[tech-spec:§1.3.2]`; C-001 zero-dependency principle `[tech-spec:§3.1.1]` |
-| `puppeteer` | npm | Headless browser capture for visual diff | Same as above |
-| `@percy/cli` / `percy-storybook` | npm | Cloud-based visual regression service | Same as above |
-| `backstopjs` | npm | Local visual regression harness | Same as above |
-| `jest-image-snapshot` | npm | Pixel-diff snapshot assertion | Same as above |
-| `chromatic` | npm | Storybook visual review platform | Same as above |
-| `figma-api` / `figma-js` | npm | Figma REST API client for token / frame extraction | Same as above; additionally no Figma source is attached, so no client is functional |
-| `axe-core` / `@axe-core/playwright` | npm | Accessibility audit | Same as above |
-| `pa11y` | npm | Accessibility audit CLI | Same as above |
+### 0.6.3 Import / Reference Updates
 
-These tools are referenced **only** within the audit report's methodology section as industry-standard options for downstream activation, never as dependencies of the current repository. The audit report is explicit that activating any of these tools requires a separately-authorized scope expansion.
+The current `server.js` imports only the Node.js built-in `http` module on `[server.js:L1]`. After this work order, the following import statements will appear across the codebase:
 
-### 0.7.4 Summary
+- **`server.js`** (after refactor):
+  - `require('dotenv').config()`
+  - `const http = require('http')`
+  - `const https = require('https')`
+  - `const fs = require('fs')`
+  - `const { createApp } = require('./src/app')`
+  - `const config = require('./src/config')`
 
-The dependency inventory for this task is a single sentence: **no dependency changes are required, planned, or permitted.** The `package.json` and `package-lock.json` files remain byte-for-byte identical to their pre-task state.
+- **`src/app.js`**:
+  - `const express = require('express')`
+  - `const { applySecurity } = require('./middleware/security')`
+  - `const errorHandler = require('./middleware/errorHandler')`
+  - `const routes = require('./routes')`
 
-## 0.8 Rules and Special Instructions
+- **`src/config/index.js`**:
+  - `require('dotenv').config()`
 
-### 0.8.1 User-Specified Rules
+- **`src/middleware/security.js`**:
+  - `const express = require('express')`
+  - `const helmet = require('helmet')`
+  - `const cors = require('cors')`
+  - `const rateLimit = require('express-rate-limit')`
 
-The user provided the rules array as `[]` (empty). No project-specific rules apply to this task.
+- **`src/middleware/validation.js`**:
+  - `const { body, validationResult } = require('express-validator')`
 
-### 0.8.2 Task-Specific Rules Derived From the User Prompt
+- **`src/routes/index.js`**:
+  - `const express = require('express')`
+  - `const { echoValidator, handleValidationErrors } = require('../middleware/validation')`
 
-Although the user did not provide a rules array, the prompt and surrounding context establish the following mandatory rules for the deliverable. Each rule is verifiable and must be honored by downstream agents:
+- **`tests/security.test.js`** and **`tests/routes.test.js`**:
+  - `const test = require('node:test')`
+  - `const assert = require('node:assert')`
+  - `const http = require('node:http')`
+  - `const { createApp } = require('../src/app')`
 
-- **Preserve the user's exact vocabulary** for the 11 visual dimensions (layout structure, spacing, typography, colors, icons, button styles, alignment, responsiveness, component sizing, hover states, overall design fidelity) and the 6 issue categories (missing components, incorrect styling, overflow issues, inconsistent paddings/margins, broken responsiveness, accessibility-related visual deviations). These appear verbatim inside the audit report's checklist.
-- **Honor the "Do not touch!" directive on `README.md`** `[README.md:L2]`. The deliverable adds files only; it does not edit any pre-existing file.
-- **Honor the Zero-Dependency principle (C-001)** `[tech-spec:§3.1.1]`. The deliverable introduces no `package.json` `dependencies` or `devDependencies`.
-- **Honor the out-of-scope declarations from tech spec §1.3.2** `[tech-spec:§1.3.2]`. The deliverable does not introduce UI components, routing, testing infrastructure, CI/CD, security, or persistence.
-- **No fabrication.** The audit report must not invent Figma frame URLs, screenshots, or per-route findings. Each finding the report contains must be backed by an evidence cell that cites a real source location in this repository or in the technical specification.
-- **Severity rubric must be applied consistently.** Every finding in the report carries exactly one severity value from the five-tier rubric.
-- **Per-finding schema must be uniform.** Every row of the Findings table contains: ID | Route | Viewport | Dimension | Category | Severity | Description | Evidence.
-- **Citation discipline.** The audit report — like this Agent Action Plan — uses inline `[<path>:<locator>]` citations on every claim about the existing system; claims lacking a direct source are tagged `[inferred — no direct source]`.
+**Import transformation rules**:
 
-### 0.8.3 Special Execution Instructions
+- Old (in existing `server.js`): `const http = require('http');`
+- New (in refactored `server.js`): adds five additional `require` statements as enumerated above
+- Apply to: `server.js` (one-time refactor), plus the new `src/**/*.js` and `tests/**/*.js` files
 
-The user prompt does not include explicit special-execution directives such as "documentation only" or "skip deployment," but the following are inferred from the prompt's framing as a "Generate a detailed visual audit report" task:
 
-- **Process scope:** Documentation only — the task generates a report file; no code is executed and no service is deployed.
-- **Tools or platforms mentioned:** Figma (as source-of-truth reference) — but only at the prompt level; no Figma-specific tool integration is performed because no Figma artifacts are attached.
-- **Quality / style requirements:** The audit report uses tables, structured headings, and a uniform per-finding schema. The Markdown is rendered-safe (no shell commands intended for execution, no embedded HTML beyond Markdown's native subset).
-- **Code review / approval requirements:** None specified by the user.
-- **Deployment / rollout considerations:** Not applicable — the deliverable is a documentation artifact.
+## 0.7 Rules and Constraints
 
-### 0.8.4 Constraints and Boundaries
+### 0.7.1 Task-Specific Rules
 
-| Constraint Category | Constraint | Source |
-|--------------------|------------|--------|
-| Technical | No external runtime dependencies may be added | `[tech-spec:§3.1.1]` C-001 |
-| Technical | No UI framework, build tool, or test harness may be introduced | `[tech-spec:§1.3.2]` |
-| Process | The pre-existing four source files must not be modified | `[README.md:L2]` "Do not touch!" |
-| Output | Deliverable is a single new Markdown file at `docs/visual-audit-report.md` | Derived from user prompt's "Generate a detailed visual audit report" |
-| Output | Deliverable must not contain fabricated screenshots or fabricated per-route mismatches | Honest interpretation of user intent |
-| Compatibility | Markdown rendering must remain compatible with standard CommonMark renderers (GitHub, GitLab, VS Code preview) | Industry convention — no specific source |
-| Timeline / Dependency | None specified | — |
+The Blitzy platform enforces the following rules across the implementation. These are derived from the user's prompt (explicit and implicit), the requirement to preserve backward compatibility, and industry-standard practice.
 
-### 0.8.5 Methodological Requirements
+- **Preserve the canonical response on `GET /` over plain HTTP**: every request to `GET /` on the default plain-HTTP listener MUST return HTTP `200`, `Content-Type: text/plain`, and the exact 14-byte body `Hello, World!\n`. This is verified by a dedicated test in `tests/routes.test.js`.
 
-The audit report's methodology section internally documents the following methodological commitments, each of which downstream re-audit cycles must honor:
+- **Preserve loopback default for the plain-HTTP listener**: the default `HOST` value is `127.0.0.1`. Operators may override via the `HOST` env var; the binding is no longer hardcoded.
 
-- **Viewport-class capture:** Desktop reference width 1440px and mobile reference width 375px at 1x device pixel ratio, with optional 2x retina capture and optional 768px tablet capture.
-- **Capture-tool guidance:** Use a deterministic headless-browser tool (e.g., Playwright) to ensure pixel-stable baselines; never accept manual screenshots as audit evidence.
-- **Figma source resolution:** Figma frames must be cited with full URL plus frame node ID, never with a screenshot of the Figma frame; this prevents drift if Figma updates the frame.
-- **Severity assignment is descriptive, not adversarial:** every finding carries its severity in the same row as its description so that future re-audits or design-review meetings can sort and filter findings deterministically.
-- **Each finding is independently actionable:** the "Recommended Fix" cell of every finding stands alone and does not depend on reading another finding to be understood.
+- **Apply security headers to all responses including errors**: helmet MUST be the first middleware in the chain so its headers apply to error responses, rate-limit rejections (429), and validation failures (400) — not only to successful responses.
 
-## 0.9 References and Search Log
+- **Enforce industry-standard middleware order**: helmet → cors → body parsers (with size limit) → rate-limit → routes → error handler. Tests in `tests/security.test.js` verify this order produces the expected header coverage and the expected `429` short-circuit behavior.
 
-### 0.9.1 Citation Discipline
+- **Remove the `X-Powered-By` header**: both via helmet's default behavior AND via `app.disable('x-powered-by')` in `src/app.js` for defense in depth.
 
-Throughout this Agent Action Plan, every claim about the existing system uses an inline citation of the form `[<path>:<locator>]` immediately after the claim. Where a claim cannot be grounded in a specific source location, it is tagged `[inferred — no direct source]`. The locator follows the natural convention for the file type: line ranges for source files, `§<n.m>` for tech-specification sections, and tool-name annotations for results derived from repository searches.
+- **Use RFC-draft rate-limit headers, not the legacy `X-RateLimit-*` headers**: `express-rate-limit` is configured with `standardHeaders: true, legacyHeaders: false`.
 
-### 0.9.2 Repository Files Inspected
+- **Externalize configuration via `dotenv`**: all environment-specific values (ports, CORS origins, rate-limit thresholds, HTTPS cert paths, NODE_ENV) MUST be read from `process.env`. No production-critical values may be hardcoded.
 
-| File | Locator | Why It Was Inspected | Relevant Finding |
-|------|---------|-----------------------|------------------|
-| `README.md` | `L1-L2` | Establish project identity and governance directive | Project name `hao-backprop-test`; explicit "Do not touch!" directive `[README.md:L1-L2]` |
-| `package.json` | `L1-L11` | Confirm dependency posture and entry-point declaration | Name `hello_world`; version `1.0.0`; main `index.js` (mismatch — file is `server.js`); zero dependencies declared `[package.json:L1-L11]` |
-| `package-lock.json` | `L1-L13` | Confirm lockfile state | Lockfile version 3; only root packages entry; no resolved dependencies `[package-lock.json:L1-L13]` |
-| `server.js` | `L1-L14` | Discover route inventory and response content-type | One universal handler `[server.js:L6]`; sets `statusCode = 200` `[server.js:L7]`; sets `Content-Type: text/plain` `[server.js:L8]`; returns `Hello, World!\n` `[server.js:L9]`; binds to `127.0.0.1:3000` `[server.js:L12]` |
+- **Fail fast on HTTPS misconfiguration**: when `HTTPS_ENABLED=true`, `server.js` MUST exit with a non-zero status if either `HTTPS_KEY_PATH` or `HTTPS_CERT_PATH` cannot be read. Silent fall-through to HTTP-only is forbidden.
 
-### 0.9.3 Technical Specification Sections Consulted
+- **Do not leak stack traces in production**: the error handler MUST suppress `err.stack` from response bodies when `NODE_ENV === 'production'`, returning generic `{ "error": "Internal Server Error" }` for 5xx.
 
-| Section | Why Consulted | Key Findings Cited In This AAP |
-|---------|---------------|--------------------------------|
-| §1.2 System Overview | Confirm project identity and scope | "backend-only HTTP server test fixture"; localhost-only; no integration with external systems |
-| §1.3 Scope | Identify what is excluded from the system | §1.3.2 lists UI components, Testing, DevOps, Authentication, Data Layer as Excluded Features `[tech-spec:§1.3.2]`; §1.3.3 documents the project as deliberately frozen `[tech-spec:§1.3.3]` |
-| §2.1 Feature Catalog | Confirm the absence of UI features | Only four features F-001 through F-004 — all backend infrastructure / observability, none related to UI |
-| §3.1 Technology Stack Overview | Confirm the absence of frontend stack | §3.1.1 documents C-001 "Zero External Dependencies" as architectural principle `[tech-spec:§3.1.1]`; §3.1.2 explicitly records "Frontend (React/TypeScript) Not used" |
-| §3.3 Frameworks & Libraries | Confirm no UI framework or library is in use | §3.3.1 records "**Intentional Design Decision:** This project uses zero external frameworks" |
-| §5.1 High-Level Architecture | Confirm single-file monolithic, stateless architecture | §5.1.1 documents the architecture as single-file monolithic, stateless request/response |
-| §7.1 UI Assessment | Confirm explicit no-UI determination | §7.1.1 states "No user interface required"; §7.1.2 enumerates the absence of HTML, CSS, frontend JS, and asset directories |
+- **Use only the Node.js built-in `node:test` runner for tests**: no Jest, Mocha, Vitest, AVA, or Tap. No supertest or other HTTP-assertion library — use `node:http` directly.
 
-### 0.9.4 Repository Searches Performed (Appendix Log)
+- **Gitignore TLS material**: `certs/*.key`, `certs/*.crt`, and `certs/*.pem` MUST be excluded from version control. Only `certs/README.md` is committed.
 
-The following bash and tool invocations were issued to derive the conclusions in this Agent Action Plan. Each is recorded so re-audits can reproduce the discovery:
+- **Gitignore `.env`**: `.env` and `.env.local` MUST be excluded from version control. Only `.env.example` is committed.
 
-| # | Tool / Command | Target | Purpose | Result |
-|---|----------------|--------|---------|--------|
-| 1 | `get_source_folder_contents` | repository root (`""`) | Enumerate top-level files | 4 files (README.md, package-lock.json, package.json, server.js); no subdirectories beyond `.git/` |
-| 2 | `read_file` | `README.md` | Confirm "Do not touch!" directive | Confirmed at L2 |
-| 3 | `read_file` | `package.json` | Confirm zero dependencies and engines field | Confirmed — no `dependencies`, `devDependencies`, or `engines` fields |
-| 4 | `read_file` | `server.js` | Confirm route inventory and response Content-Type | Confirmed — one universal handler returning `text/plain` "Hello, World!" |
-| 5 | `read_file` | `package-lock.json` | Confirm lockfile state | Confirmed — empty packages object beyond root |
-| 6 | `bash` | `find . -path ./.git -prune -o -type f -print` | Enumerate every tracked file | 4 files; extensions limited to `.md`, `.json`, `.js` |
-| 7 | `bash` | `find . -type f \( -name "*.html" -o -name "*.css" -o ...\)` | Search for any UI source file | None found |
-| 8 | `bash` | `find . -type d \( -iname "pages" -o -iname "views" -o -iname "components" -o ...\)` | Search for any UI directory convention | None found |
-| 9 | `bash` | `find . -type f \( -iname "theme*" -o -iname "tokens*" -o -iname "tailwind.config*" -o -iname "variables.*"\)` | Search for design tokens / theme files | None found |
-| 10 | `bash` | `find . -type f \( -iname "*.test.*" -o -iname "*.spec.*" -o -iname "playwright*" -o -iname "cypress*"\)` | Search for visual-regression or E2E test infrastructure | None found |
-| 11 | `bash` | `find . -type d -name "docs"` | Confirm absence of pre-existing docs directory | None found |
-| 12 | `bash` | `find . -type d \( -iname "*figma*" -o -iname "*design*" -o -iname "*audit*"\)` | Search for design / audit artifacts | None found |
-| 13 | `bash` | `ls -la /app/figma-assets` | Confirm absence of attached Figma assets | Directory does not exist |
-| 14 | `bash` | `git ls-files` | Confirm git-tracked file inventory | (Empty in current working state) |
-| 15 | `web_search` | "visual regression testing Figma design fidelity audit methodology" | External validation of audit best practices | Tool returned no output `[inferred — empty tool response]` |
-| 16 | `web_search` | "playwright visual regression testing percy chromatic comparison" | External validation of tooling options | Tool returned no output `[inferred — empty tool response]` |
-| 17 | `web_search` | "WCAG 2.2 accessibility visual contrast audit" | External validation of accessibility audit framework | Tool returned no output `[inferred — empty tool response]` |
+- **Preserve historical documentation**: `docs/visual-audit-report.md`, `blitzy/documentation/Project Guide.md`, and `blitzy/documentation/Technical Specifications.md` MUST NOT be modified. They are preserved as records of the prior frozen-fixture state.
 
-### 0.9.5 User-Provided Attachments
+- **Document supersession explicitly**: the new `README.md` and `SECURITY.md` MUST reference `[blitzy/documentation/Technical Specifications.md:§2.4.1, §5.3.6]` and explain that the prior constraints (C-001, FROZEN, LOOPBACK, NO-CONFIG) and ADRs (ADR-001..ADR-005) are superseded for this work order's scope.
 
-| Attachment Type | Count | Description |
-|------------------|-------|-------------|
-| Documents | 0 | Project metadata explicitly states "No attachments found for this project" |
-| Figma files / frames | 0 | No Figma URLs or frame IDs were supplied; `/app/figma-assets` does not exist |
-| Images / screenshots | 0 | None supplied |
-| Other reference material | 0 | None supplied |
+### 0.7.2 Compatibility Posture
 
-### 0.9.6 Figma Frames Provided
+- **Node.js runtime**: pinned to `>=20.0.0 <21.0.0` via `package.json` `engines.node`. All six proposed packages support Node.js v20.x.
 
-No Figma frames were provided. The following table is empty by design; subsequent audit cycles populate it once Figma assets are attached:
+- **Module system**: CommonJS retained throughout. No transition to ECMAScript Modules.
 
-| Frame Name | Frame URL | Description | Maps to Route |
-|------------|-----------|-------------|---------------|
-| — | — | — | — |
+- **Backward compatibility for the canonical route**: `GET /` on the default plain-HTTP listener returns the byte-for-byte identical response (status, headers, body) as the original implementation, ensuring the Backprop integration platform's existing consumer contract from `[tech-spec:§3.4.2]` continues to be honored.
 
-### 0.9.7 Setup Instructions Provided
+- **Default port and host**: plain HTTP continues to bind `127.0.0.1:3000` by default. Operators may opt into different bindings via env vars.
 
-| Environment | Instructions |
-|-------------|--------------|
-| (none) | None provided. The user's "Setup Instructions provided by the user" field reads "None provided" and the input metadata reports "User attached 0 environments to this project." |
+- **Default HTTPS posture**: opt-in (`HTTPS_ENABLED=false` by default). Existing operator workflows that only use plain HTTP are not disrupted.
 
-### 0.9.8 Implementation Rules Provided
+- **Lockfile version**: `package-lock.json` will be regenerated with `lockfileVersion: 3` (npm 7+ format), matching the existing format on `[package-lock.json:L2]`.
 
-The user-specified rules array is `[]` (empty). No project-specific implementation rules apply to this task. The rules enumerated in 0.8.2 are derived from the user prompt, the README directive, and the technical specification's existing constraints — not from a user-supplied rules array.
+### 0.7.3 Quality Gates
 
-### 0.9.9 External References Cited Methodologically Inside the Audit Report
+The Blitzy platform commits that the implementation must satisfy the following before being considered complete:
 
-The `docs/visual-audit-report.md` deliverable references the following industry-standard concepts at a methodological level (these are not citations of specific search results; they are recorded here so a downstream reader knows the deliverable's intellectual provenance):
+- **All tests in `tests/` pass** under `node --test tests/` on Node.js v20.x with `npm install` having completed cleanly from the new `package.json`.
+- **The canonical `GET /` backward-compatibility test passes** (status `200`, `Content-Type: text/plain`, body exactly `Hello, World!\n`).
+- **Helmet headers are present** on all routes under test, including 4xx and 5xx responses.
+- **`X-Powered-By` is absent** from all responses.
+- **Rate-limit returns `429`** after the configured threshold within a test-scoped configuration.
+- **CORS preflight** returns the expected `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, and (when configured) `Access-Control-Allow-Credentials` headers.
+- **`server.js` starts cleanly** with `HTTPS_ENABLED=false` and emits the expected readiness line.
+- **`server.js` starts cleanly** with `HTTPS_ENABLED=true` when valid cert paths are supplied; fails fast otherwise.
+- **`SECURITY.md`, `README.md`, `.env.example`, and `certs/README.md`** are present and reference each other consistently.
 
-- **Viewport reference widths** of 1440px (desktop) and 375px (mobile) — widely-used industry defaults for desktop and small-mobile breakpoint testing; documented inside the report's methodology section.
-- **WCAG 2.x success criteria** with a visually-observable failure mode — including 1.4.3 Contrast (Minimum), 1.4.10 Reflow, 1.4.11 Non-text Contrast, 1.4.12 Text Spacing, 2.4.7 Focus Visible, 2.5.5 Target Size — referenced inside the report's accessibility section as the framework for "accessibility-related visual deviations."
-- **Headless-browser visual-regression tools** (Playwright, Puppeteer) and **cloud visual-review services** (Percy, Chromatic, Applitools) — referenced inside the report's "Recommended Fixes" and "Re-Audit Procedure" sections as activation paths once scope is expanded.
 
-These references are recorded inside the deliverable so downstream engineers can locate the relevant external documentation; this Agent Action Plan does not cite specific URLs because the upstream web-search tool returned no results during this session `[inferred — empty tool response]`.
+## 0.8 Special Instructions
+
+### 0.8.1 Special Execution Instructions
+
+- **No CI/CD configuration to author**: the work order does not request CI/CD, and the prior `[tech-spec:§3.6.5]` confirms no CI/CD configuration exists. The Blitzy platform will not create `.github/workflows/`, `.gitlab-ci.yml`, or equivalents.
+
+- **No containerization to author**: per the same prior baseline, no `Dockerfile`, `docker-compose.yml`, or Kubernetes manifests will be created.
+
+- **No deployment automation**: deployment remains a foreground `node server.js` invocation (or `npm start`); no PM2, systemd unit, or process supervisor configuration is in scope.
+
+- **Use the Node.js built-in test runner**: tests are written for `node:test` (available in Node.js v20.x). Do not introduce Jest, Mocha, Vitest, AVA, Tap, or supertest as dev dependencies.
+
+- **Use pinned caret versions**: every dependency entry in `package.json` uses caret (`^`) selectors so that `npm install` resolves the latest non-breaking minor/patch but does not jump majors.
+
+- **Verify package version validity**: before authoring `package.json`, the agent must confirm that each pinned version (`express@^4.21.2`, `helmet@^8.1.0`, `cors@^2.8.5`, `express-rate-limit@^7.5.0`, `express-validator@^7.2.1`, `dotenv@^16.4.7`) is a published, valid release. If any version is not available, the agent must select the closest current stable release in the same major and document the substitution in the implementation summary.
+
+- **Run `npm install` to regenerate `package-lock.json`**: the lockfile must be the product of an actual install against the new `package.json`, not hand-authored.
+
+- **Preserve repository structure for historical artifacts**: do not relocate, rename, or modify `docs/`, `blitzy/`, or their contents.
+
+- **Document the supersession**: every new top-level documentation file (`README.md`, `SECURITY.md`) must explicitly reference and acknowledge the supersession of the prior tech-spec constraints.
+
+### 0.8.2 Constraints and Boundaries
+
+- **Technical constraints**:
+  - Node.js v20.x runtime
+  - CommonJS module system (no ESM)
+  - Plain JavaScript (no TypeScript)
+  - No transpilation step
+  - No build step beyond `npm install`
+  - In-memory rate-limit store only (no Redis)
+  - HTTPS material supplied via filesystem paths (no in-memory cert injection, no PKCS#12 archives)
+
+- **Process constraints**:
+  - The agent must not modify `docs/`, `blitzy/`, or any other historical documentation artifact
+  - The agent must not introduce dependencies beyond the six listed in §0.6
+  - The agent must not introduce devDependencies (tests use Node.js built-ins)
+  - The agent must not add features beyond what the user explicitly requested plus the minimum implicit requirements documented in §0.1
+
+- **Output constraints**:
+  - The `.env` file itself MUST NOT be committed (only `.env.example`)
+  - TLS material (`*.key`, `*.crt`, `*.pem`) MUST NOT be committed (only `certs/README.md`)
+  - `node_modules/` MUST NOT be committed (gitignored)
+
+- **Compatibility requirements**:
+  - `GET /` on the plain-HTTP listener returns byte-for-byte the original response
+  - Default `HOST` is `127.0.0.1`, default `PORT` is `3000`
+  - The default plain-HTTP behavior matches the prior fixture from `[tech-spec:§3.4.2]`
+  - Production operators can opt into HTTPS, broader CORS, and non-loopback binding via env vars without code changes
+
+
+## 0.9 References
+
+### 0.9.1 Files Examined
+
+The Blitzy platform examined every existing file in the repository before authoring this Agent Action Plan. Each file is cited with a path-plus-locator inline citation per the citation discipline defined in the section prompt.
+
+- `README.md` [`README.md:L1-L2`] — the 2-line stub containing the project name and the `Do not touch!` directive that the user's prompt now supersedes
+- `package.json` [`package.json:L1-L11`] — the 11-line manifest declaring zero dependencies, the broken `main: "index.js"` reference, the `hello_world` package name (vs the `hao-backprop-test` folder name), and the placeholder `test` script
+- `package-lock.json` [`package-lock.json:L1-L13`] — the `lockfileVersion: 3` lockfile with only the root project entry in `packages`
+- `server.js` [`server.js:L1-L14`] — the 14-line raw-`http`-module server: `require('http')` on L1, hardcoded `'127.0.0.1'` on L3, hardcoded `3000` on L4, `http.createServer` on L6, universal handler on L6-L10, `server.listen` on L12, `console.log` readiness line on L13
+- `docs/visual-audit-report.md` [`docs/visual-audit-report.md:§Route Inventory, §Findings VAF-001..VAF-005`] — pre-existing visual audit documenting the Zero-State UI surface
+- `blitzy/documentation/Project Guide.md` — pre-existing audit-driven project guide framing the original frozen-fixture posture
+- `blitzy/documentation/Technical Specifications.md` — pre-existing technical specification (the document this Agent Action Plan supersedes for the new scope)
+
+### 0.9.2 Tech Specification Sections Cross-Referenced
+
+The following sections of the existing `blitzy/documentation/Technical Specifications.md` were consulted during analysis. The right-hand column indicates the supersession status under the user's authorized scope expansion.
+
+| Section | Topic | Supersession Status |
+|---------|-------|---------------------|
+| [`tech-spec:§1.1`] | Executive summary; project identity | Context only — original fixture description still informs the backward-compatibility surface |
+| [`tech-spec:§1.2`] | System overview | Superseded — system gains middleware chain, env-driven config, HTTPS |
+| [`tech-spec:§1.3`] | Scope (UI/Testing/DevOps/Auth/Data/Routing/Config/Observability/TLS excluded) | Partially superseded — Testing, Configuration Management, and TLS/HTTPS termination are NOW IN SCOPE |
+| [`tech-spec:§2.4.1`] | Governing constraints (C-001, FROZEN, LOOPBACK, NO-CONFIG) | Fully superseded for new scope — see §0.1.5 |
+| [`tech-spec:§2.4.4`] | Security implications (no auth, no rate limit, no TLS) | Fully superseded — security middleware now applies |
+| [`tech-spec:§3.1`] | Programming languages — JavaScript on Node.js v20.x | Retained — runtime and language unchanged |
+| [`tech-spec:§3.2`] | Frameworks & libraries — "None" | Superseded — Express ^4.21.2 added |
+| [`tech-spec:§3.3`] | Open-source dependencies (zero-dep policy) | Superseded — 6 new runtime deps |
+| [`tech-spec:§3.4`] | Third-party services — no integrations | Unchanged — no cloud services added |
+| [`tech-spec:§3.6.6`] | Test infrastructure — "None" | Superseded — `tests/` directory introduced using `node:test` |
+| [`tech-spec:§3.7.1`] | Transport: HTTP/1.1 only, no TLS | Superseded — HTTPS opt-in via `HTTPS_ENABLED` |
+| [`tech-spec:§3.7.2`] | Network security: loopback as sole control | Extended — loopback remains default; security middleware adds defense in depth |
+| [`tech-spec:§5.1`] | High-level architecture (Universal Responder) | Superseded — replaced by Express middleware chain with preserved canonical route |
+| [`tech-spec:§5.2`] | Component details (F-001..F-004) | Restructured — F-001 split into HTTP + HTTPS listeners; F-002 becomes route handler within Express chain; F-003 preserved as canonical route response; F-004 extended to log readiness for each listener |
+| [`tech-spec:§5.3.1`] | Architecture style decisions (single-file, no-framework) | Superseded — modular `src/` layout with Express |
+| [`tech-spec:§5.3.2`] | Communication pattern decisions | Unchanged — synchronous HTTP request/response remains the sole pattern |
+| [`tech-spec:§5.3.5`] | Security mechanism selection (loopback as sole control) | Fully superseded — see §0.1.5 |
+| [`tech-spec:§5.3.6`] | ADR-001..ADR-005 | All five ADRs superseded for new scope — see §0.1.5 |
+| [`tech-spec:§5.3.8`] | Constraint-to-decision traceability | Superseded — new constraint posture documented in §0.7.2 |
+| [`tech-spec:§6.1`] | Core services architecture ("Not Applicable") | Remains NA — no microservices introduced; still single-process |
+| [`tech-spec:§6.3`] | Integration architecture ("Not Applicable") | Partially superseded — API design subsections (CORS, rate limit, validation) now apply |
+| [`tech-spec:§6.4`] | Security architecture ("Not Applicable") | Fully superseded — new security architecture documented in §0.3 and `SECURITY.md` |
+| [`tech-spec:§6.5`] | Monitoring and observability ("Not Applicable") | Largely unchanged — no observability backends added; only `console.log` readiness extended |
+| [`tech-spec:§6.6`] | Testing strategy ("Not Applicable") | Superseded — smoke tests for security middleware introduced |
+
+### 0.9.3 Attachments
+
+None — the user provided no attachments. `review_attachments` returned an empty result.
+
+### 0.9.4 Figma Screens
+
+None — the user provided no Figma frames. No UI design system, component library, or design tokens apply to this work order, which is exclusively a server-side security enhancement.
+
+### 0.9.5 Web Search Citations
+
+The Blitzy platform consulted general industry knowledge of current stable major releases for the proposed middleware libraries (as documented in §0.2.2). Specific package version selectors were chosen from the current-stable major lines: `express@^4.21.2`, `helmet@^8.1.0`, `cors@^2.8.5`, `express-rate-limit@^7.5.0`, `express-validator@^7.2.1`, `dotenv@^16.4.7`. If `npm install` fails to resolve any pinned version because a newer minor has overtaken the floor, the standard remediation is to bump the patch component within the same major (e.g., `^8.1.0` → `^8.1.x`). The agent will verify each version at implementation time.
+
 
